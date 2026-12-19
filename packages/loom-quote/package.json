@@ -1,0 +1,65 @@
+{
+  "name": "dsh-loom-quote",
+  "version": "1.0.0",
+  "description": "Keep selected passages from DSH conversations in a floating quotes window, with reflections, images, favorites and in-place highlights.",
+  "type": "module",
+  "engines": {
+    "dsh": "^0.3.0-rc.2"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-workspace"
+      ]
+    }
+  },
+  "license": "MIT",
+  "author": "super-97j",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/super-97j/dsh-plugins.git",
+    "directory": "packages/loom-quote"
+  },
+  "homepage": "https://github.com/super-97j/dsh-plugins/tree/main/packages/loom-quote#readme",
+  "bugs": {
+    "url": "https://github.com/super-97j/dsh-plugins/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "quotes",
+    "notes",
+    "reflections"
+  ],
+  "scripts": {
+    "build": "node scripts/build-client.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.11",
+    "lucide-react": "0.468.0"
+  }
+}

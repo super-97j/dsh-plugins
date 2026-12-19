@@ -1,0 +1,22 @@
+{
+  "name": "dsh-plugins",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A series of DeepSeek Harness plugins by super-97j.",
+  "license": "MIT",
+  "author": "super-97j",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/super-97j/dsh-plugins.git"
+  },
+  "homepage": "https://github.com/super-97j/dsh-plugins#readme",
+  "bugs": {
+    "url": "https://github.com/super-97j/dsh-plugins/issues"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "test": "node --test packages/loom-quote/test/*.test.mjs"
+  }
+}
