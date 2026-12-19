@@ -95,6 +95,7 @@ export function QuoteFloat({reflection}:{reflection:{use:()=>ReflectionRequest|u
 
   const [items,setItems]=useState<Quote[]>()
   const [query,setQuery]=useState('')
+  const [favoritesOnly,setFavoritesOnly]=useState(false)
   const [error,setError]=useState('')
   const [offline,setOffline]=useState(false)
   const [deleteMenu,setDeleteMenu]=useState<string>()
@@ -346,7 +347,8 @@ export function QuoteFloat({reflection}:{reflection:{use:()=>ReflectionRequest|u
   const setCollapsed=(collapsed:boolean)=>setLayout(l=>({...l,collapsed}))
   const needle=query.trim().toLowerCase()
   const importanceLabel=(importance?:QuoteImportance)=>importance==='important'?'收藏 重要摘句':''
-  const shown=items?.filter(item=>!needle||[item.text,item.reflection,item.sessionTitle,item.image?.name,importanceLabel(item.importance)].some(value=>value?.toLowerCase().includes(needle)))
+  const shown=items?.filter(item=>(!favoritesOnly||item.importance==='important')&&
+    (!needle||[item.text,item.reflection,item.sessionTitle,item.image?.name,importanceLabel(item.importance)].some(value=>value?.toLowerCase().includes(needle))))
   const previewItemOf=(item:Quote):PreviewItem=>({
     id:item.id,
     ...(item.image?{image:`${base}image?id=${encodeURIComponent(item.id)}`,alt:item.image.name||'图片摘句'}:{}),
@@ -430,9 +432,18 @@ export function QuoteFloat({reflection}:{reflection:{use:()=>ReflectionRequest|u
             <strong>还没有摘句</strong>
             <p>在对话里选中一句话点「记下这句」，或直接在上面输入、粘贴想记的句子，就会出现在这里。</p>
           </div>:<>
-            <label className="loom-quote-quote-float-search"><Search size={16} aria-hidden/>
-              <input aria-label="搜索摘句" placeholder="搜索摘句或感悟" value={query} onChange={e=>setQuery(e.target.value)}/></label>
-            {shown!.length===0?<div className="loom-quote-quote-float-note">没有找到匹配的摘句。</div>
+            <div className="loom-quote-quote-float-filters">
+              <label className="loom-quote-quote-float-search"><Search size={16} aria-hidden/>
+                <input aria-label="搜索摘句" placeholder="搜索摘句或感悟" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+              <button type="button" className={'loom-quote-quote-float-favorite-filter'+(favoritesOnly?' is-active':'')}
+                aria-label="只看收藏" aria-pressed={favoritesOnly} title={favoritesOnly?'显示全部摘句':'只看收藏的摘句'}
+                onClick={()=>setFavoritesOnly(value=>!value)}>
+                <Star size={15} aria-hidden fill={favoritesOnly?'currentColor':'none'}/><span>只看收藏</span>
+              </button>
+            </div>
+            {shown!.length===0?<div className="loom-quote-quote-float-note">
+              {favoritesOnly?(needle?'没有找到匹配的收藏摘句。':'还没有收藏的摘句。点击摘句旁的星标即可收藏。'):'没有找到匹配的摘句。'}
+            </div>
               :<div className="loom-quote-quote-float-list">{shown!.map(item=>{
                 const isEditing=editing===item.id
                 const keepsImage=!!editPhoto||(!editRemoveImage&&!!item.image)

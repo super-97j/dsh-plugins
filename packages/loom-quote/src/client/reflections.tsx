@@ -22,6 +22,11 @@ export function ReflectionBubbles({marks,open}:{marks:ReflectionMark[];open:(req
     for(const [id,rec] of registry.current)
       if(!wanted.has(id)||!rec.host.isConnected||!rec.anchor.isConnected){rec.host.remove();registry.current.delete(id)}
     const next:{item:Quote;host:HTMLDivElement}[]=[]
+    // Multiple reflections can share the same paragraph/block anchor. Place
+    // them in a stable chain after their common anchor; each insertion must
+    // follow the previous host, otherwise two hosts would keep swapping and
+    // re-trigger the observer forever.
+    const lastForAnchor=new Map<Element,Element>()
     for(const mark of marksRef.current){
       const origin=mark.range.startContainer
       const start=origin.nodeType===Node.ELEMENT_NODE?origin as Element:origin.parentElement
@@ -39,15 +44,17 @@ export function ReflectionBubbles({marks,open}:{marks:ReflectionMark[];open:(req
         anchor=blockOf(mark.range.endContainer)??blockOf(mark.range.startContainer)??source
       }
       let rec=registry.current.get(mark.item.id)
-      if(!rec||rec.anchor!==anchor||rec.host.previousElementSibling!==anchor){
+      if(!rec||rec.anchor!==anchor){
         rec?.host.remove()
         const host=document.createElement('div')
         host.className='loom-quote-reflection-host'
         host.setAttribute('data-loom-quote','reflection-host')
         host.setAttribute('data-text-interaction-exclude','')
-        anchor.after(host)
         rec={host,anchor};registry.current.set(mark.item.id,rec)
       }
+      const prevHost=lastForAnchor.get(anchor)??anchor
+      if(rec.host.previousElementSibling!==prevHost)prevHost.after(rec.host)
+      lastForAnchor.set(anchor,rec.host)
       next.push({item:mark.item,host:rec.host})
     }
     const previous=snapshot.current
@@ -151,14 +158,24 @@ export function ReflectionEditor({request,close}:{request:ReflectionRequest;clos
     }catch(e){setError(e instanceof Error?e.message:'保存失败，请重试');setBusy(false)}
   }
   return <dialog ref={dialog} className="loom-quote-reflection-editor" aria-label={editing?'我的感悟':'记下摘句'}
+    onMouseDown={e=>{
+      if(editing||busy||e.target!==e.currentTarget)return
+      const rect=e.currentTarget.getBoundingClientRect()
+      if(e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)close()
+    }}
     onCancel={e=>{e.preventDefault();if(!busy)close()}}>
     <form onSubmit={e=>{e.preventDefault();void save()}}>
       <strong>{editing?<MessageSquareText size={16}/>:<BookmarkPlus size={16}/>}{editing?'我的感悟':'记下'}</strong>
       <blockquote className={isPreformattedQuote(source.sourceText||source.text)?'is-pre':undefined}>{source.sourceText||source.text||'图片摘句'}</blockquote>
       <textarea ref={field} aria-label="感悟内容" placeholder={editing?'读到这里，你想到了什么？':'写下你的感悟；留空就直接记下摘句。'} rows={4} value={draft} disabled={busy}
         onChange={e=>{setDraft(e.target.value);setConfirm(false)}}
-        onKeyDown={e=>{if((e.metaKey||e.ctrlKey)&&e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();void save()}}}/>
-      <small>{editing?'仅自己可见。个人助手会在本对话和相关新对话中参考。':'仅自己可见。可以不写感悟，直接点「记下」只保存摘句。'}</small>
+        onKeyDown={e=>{
+          if(e.key!=='Enter'||e.nativeEvent.isComposing||e.keyCode===229)return
+          if(editing){
+            if((e.metaKey||e.ctrlKey)&&!e.shiftKey){e.preventDefault();void save()}
+          }else if(!e.shiftKey){e.preventDefault();void save()}
+        }}/>
+      <small>{editing?'仅自己可见。个人助手会在本对话和相关新对话中参考。':'仅自己可见。Enter 直接记下，Shift+Enter 换行；感悟留空就只记摘句。'}</small>
       {error&&<span role="alert">{error}</span>}
       <footer>
         {source.reflection&&<button className="remove" type="button" disabled={busy} onClick={()=>confirm?void save(true):setConfirm(true)}>{confirm?'确认删除感悟':'删除感悟'}</button>}

@@ -230,11 +230,27 @@
 }
 .loom-quote-quote-float-edit-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding-top: 2px; }
 .loom-quote-quote-float-edit-space { flex: 1; min-width: 4px; }
+.loom-quote-quote-float-filters { display: flex; align-items: center; gap: 8px; flex: none; margin: 0 16px 10px; min-width: 0; }
 .loom-quote-quote-float-search {
-  display: flex; align-items: center; gap: 8px; flex: none; margin: 0 16px 10px; height: 32px; padding: 0 10px;
+  display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; margin: 0; height: 32px; padding: 0 10px;
   border: .5px solid var(--dsw-alias-border-l3, var(--qf-line-strong)); border-radius: var(--dsw-radius-md, 12px);
   background: var(--qf-surface); color: var(--qf-tertiary); font-size: 13px;
   transition: border-color .12s ease, box-shadow .12s ease;
+}
+.loom-quote-quote-float-favorite-filter {
+  appearance: none; flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  height: 32px; padding: 0 10px; border: .5px solid var(--qf-line-strong); border-radius: var(--dsw-radius-md, 12px);
+  background: var(--qf-surface); color: var(--qf-muted); font: inherit; font-size: 12px; line-height: 18px;
+  white-space: nowrap; cursor: pointer; transition: background-color .12s ease, border-color .12s ease, color .12s ease;
+}
+.loom-quote-quote-float-favorite-filter:hover:not(:disabled) { background: var(--qf-hover); color: var(--qf-ink); }
+.loom-quote-quote-float-favorite-filter svg { flex: none; }
+.loom-quote-quote-float-favorite-filter.is-active {
+  color: #c58a1c; border-color: color-mix(in srgb, #e6a23c 45%, var(--qf-line-strong));
+  background: color-mix(in srgb, #e6a23c 10%, transparent); font-weight: 500;
+}
+.loom-quote-quote-float-favorite-filter:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-alias-state-business-primary, var(--qf-accent)); outline-offset: 1px;
 }
 .loom-quote-quote-float-search:focus-within {
   border-color: var(--dsw-alias-state-business-primary, var(--qf-accent));
