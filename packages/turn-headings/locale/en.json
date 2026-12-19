@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Turn outline",
+    "description": "Show the current reply's Markdown headings as a floating table of contents: click a heading to jump there, and see the section you are reading highlighted."
+  }
+}

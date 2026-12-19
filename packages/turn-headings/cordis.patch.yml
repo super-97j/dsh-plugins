@@ -1,0 +1,5 @@
+# dsh-turn-headings bundle patch — one Host row that carries the Client bundle;
+# all the work happens in the Client (reading the rendered reply's headings).
+- insert:
+    - id: dsh-turn-headings
+      name: 'dsh-turn-headings'

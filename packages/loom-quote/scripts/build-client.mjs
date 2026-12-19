@@ -10,14 +10,21 @@ const clientOut = join(root, 'client.js')
 const esbuildCandidates = [
   process.env.ESBUILD_MODULE,
   fileURLToPath(new URL('../node_modules/esbuild/lib/main.js', import.meta.url)),
+  fileURLToPath(new URL('../../../node_modules/esbuild/lib/main.js', import.meta.url)),
 ].filter(Boolean)
-const esbuildPath = esbuildCandidates.find(candidate => existsSync(candidate))
-if (!esbuildPath) throw Error('未找到 esbuild：请先在包目录执行 npm install')
-const { build } = await import(pathToFileURL(esbuildPath).href)
+let build
+try {
+  ({ build } = await import('esbuild'))
+} catch {
+  const esbuildPath = esbuildCandidates.find(candidate => existsSync(candidate))
+  if (!esbuildPath) throw Error('未找到 esbuild：请先在仓库根目录执行 npm install')
+  ;({ build } = await import(pathToFileURL(esbuildPath).href))
+}
 
 const nodePaths = [
   process.env.LOOM_QUOTE_NODE_MODULES,
   fileURLToPath(new URL('../node_modules', import.meta.url)),
+  fileURLToPath(new URL('../../../node_modules', import.meta.url)),
 ].filter(path => path && existsSync(path))
 
 const bundle = await build({
