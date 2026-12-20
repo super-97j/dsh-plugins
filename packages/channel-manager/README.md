@@ -1,0 +1,72 @@
+# 渠道管家（dsh-channel-manager）
+
+在 DSH 左侧边栏的「渠道」里，用一个页面管理你所有的模型渠道。
+
+## 安装
+
+在 DSH 的「插件」页安装 `dsh-channel-manager`，或在终端：
+
+```sh
+dsh plugin --profile <profile> add dsh-channel-manager
+```
+
+安装后刷新页面。需要 DSH `^0.3.0-rc.4`。
+
+## 能做什么
+
+- 汇总当前已注册的路由，以及 `llm-pi-ai` 里配置的自定义渠道
+- 查看渠道的模型、协议、Base URL、密钥引用、密钥是否已配置（只显示来源与脱敏预览，从不显示完整密钥）
+- 展示**今日用量**（来自 `dsh-cost-meter` 的费用账本，`state.usage`）：
+  - 左侧列表每行：今日消耗金额（当前显示币种，如 ¥746.81）、今日 tokens（如 66.3M tokens）、最紧张的额度摘要
+  - 右侧详情：今日用量 = 消耗金额 · tokens · 调用次数，以及输入 / 输出 / 缓存的 token 明细
+  - 订阅渠道（如 MiniMax、OpenCode Go）的费用是账本按刊例价折算的等值金额，不是当月实付；未安装 cost-meter 时自动隐藏用量信息
+  - 每日数据随「刷新」重新读取账本；测速成功后也会刷新
+- 在渠道卡片里展示**剩余额度**：
+  - **MiniMax M Plan**：官方额度接口，5 小时窗口（不适用时显示不限量）与每周窗口剩余百分比、重置时间
+  - **OpenCode Go**：官方 `/inference/go/v1/usage`，5 小时 / 每周 / 每月剩余百分比、重置时间
+  - **DeepSeek 官方 API**：`/user/balance` 账户余额
+  - **DeepSeek Account**：账号钱包可用余额（充值 + 赠金）
+  - **Ollama Cloud**：`https://ollama.com/api/balance`，月度额度剩余百分比（含额度余额 / 额度、重置时间）与账户余额（USD）
+  - **fxapi（new-api 中转）**：`/api/usage/token/` 返回用户额度（quota 单位），再用 `/v1/dashboard/billing/usage` 的总额换算成 USD，显示可用余额与已用金额
+  - 其他 https 的自定义渠道如果也是 new-api 系中转，会自动尝试同一组接口；识别不到就保持「未接入自动额度查询」
+  - Nexus（Fireworks）没有公开的余额接口（控制面只有近 30 天消费汇总），百炼 Token Plan 的模型 Key 也不能直接查额度，都仍可用「手动记录额度」保存一份剩余额度快照（单位、总额、重置日、备注）；手动快照不会自动扣减，自动额度可用时以自动结果为准
+- 在面板里新增、编辑、删除自定义渠道（写入 `llm-pi-ai` 的 `providers` 配置）
+- 在面板里保存或清除凭据库中的 API Key（保存到 DSH 凭据库，不写进配置文件）
+- 为任意模型设置默认模型与思考等级（写入 `agent-default-model`）
+- 自定义渠道列表顺序：列表右上角「排序」进入排序模式，拖动条目或点 ↑ ↓ 调整；顺序保存在 `~/.dsh/storages/channel-manager/state.json` 的 `order` 字段，左侧列表与右侧卡片同步按该顺序展示；新渠道追加在末尾，删除渠道会从顺序里移除
+- 对单个模型做一次轻量流式测速：首 token / 首字延迟、总耗时、输出 tok/s；结果保存在 `~/.dsh/storages/channel-manager/state.json`
+- 给助手两个工具：`channels_status` 查看渠道状态，`channels_manage` 测速、切换默认模型、增删改渠道、`reorder_channels` 调整渠道顺序（密钥相关操作只能在面板里完成）。工具说明要求写操作仅在用户明确要求时执行。
+
+## 入口与使用
+
+1. 安装并启用 `dsh-channel-manager`。
+2. 点击左侧边栏的「渠道」图标。
+3. 页面左侧是渠道快捷列表：每行显示渠道名、状态圆点、今日消耗（「今日 ¥…」）、今日 tokens，以及一个关键额度摘要（最紧张的百分比窗口，或余额；手动记录显示为「数量 · 单位 · 手动」）。
+   - 右侧**同时展示全部渠道的详情卡片**；在左侧点选任意一项，右侧对应卡片会同步高亮（品牌色描边 + 左侧竖条）并滚动到可见位置；直接点击右侧卡片也会同步选中左侧对应项。默认选中当前默认模型所在的渠道。
+   - 列表顶部搜索框可按渠道名、provider id 或模型 id / 名称过滤；按 Esc 清空（只过滤左侧快捷列表，右侧仍展示全部渠道）。
+   - 窗口宽度 ≤ 900px 时，左侧列表自动变为横向可滚动的条带，详情卡片显示在下方。
+4. 排序：点左侧「渠道列表」右上角的「排序」进入排序模式——拖动条目，或点每行右侧的 ↑ / ↓ 按钮调整顺序；点「完成」退出。设置过自定义顺序后，切换默认模型不会再把默认渠道自动排到第一位（默认渠道仍有「默认」标记）；没有自定义顺序时保持默认排序（默认渠道最前，其次按名称）。
+5. 渠道详情卡片里：
+   - 「测速」只发一条极短的 `Reply with exactly: OK` 请求，会计入所选渠道的实际用量；
+   - 「管理」展开密钥设置与编辑 / 删除入口；
+   - 模型行右侧的下拉框选择思考等级后，点「设为默认」即可切换默认模型。
+
+## 限制与注意
+
+- 只有 `llm-pi-ai` 字典里的路由可在此新增、编辑、删除；内置账户、其他插件注册、含 `!!js` 表达式的路由会列出但只读。
+- 当前默认模型所在的渠道不能直接删除，先把默认模型切到别的渠道。
+- 修改密钥引用（`apiKeyEnv`）不会自动迁移旧密钥：编辑对话框会在引用变化时明确提示，旧引用下保存的密钥仍然存在，新引用需要重新填写密钥或使用同名环境变量。清除已存密钥需要二次确认，并会提示同一引用被哪些渠道共用。
+- 新增渠道时如果配置已写入但密钥保存失败，渠道仍会保留并自动切回可重试状态：面板显示明确警告，之后可在该渠道的「管理」里重新设置密钥。
+- 测速默认超时 45 秒，可在插件配置里用 `testTimeoutMs` 调整（5000–120000）。
+- **额度查询说明**：额度数据来自各厂商的只读接口，查询结果在内存中缓存 60 秒；「刷新」会强制重查。自动额度需要对应渠道的 API Key（MiniMax 使用渠道的密钥引用或 `MINIMAX_CN_API_KEY`，OpenCode Go 使用 `OPENCODE_GO_API_KEY`，DeepSeek 官方 API 使用 `DEEPSEEK_API_KEY`，DeepSeek Account 使用已登录的账号钱包）。
+  - 千问/百炼的 Token Plan 额度接口需要控制台登录、百炼 CLI 或阿里云 AccessKey，**`sk-sp-` 模型 Key 本身不能查询额度**，因此当前版本不自动查询，只能手动记录；阿里云账户余额等也不在自动查询范围内。
+  - fxapi 是 new-api 中转，额度用 `/api/usage/token/`（用户额度）和 `/v1/dashboard/billing/usage`（已用金额）换算成 USD；不同中转站可能改过 quota-per-unit，换算优先用该站自己的已用金额反推，拿不到时按 new-api 默认 500000 quota = $1。
+  - Nexus（Fireworks）没有公开的余额接口：控制面 API 只有 `GET /v1/accounts` 与 `GET /v1/accounts/{id}/billing/summary`（近 30 天消费），账户对象里带 `suspendState`；真正的余额只有内部 gRPC `GetBalance`，未接入。
+  - 千问 Token Plan 的 `sk-sp-` 模型 Key 不能查额度；cost-meter 支持千问 CLI 登录、阿里云 AK 或按账本本地估算，本插件暂未接入。
+  - 额度查询失败不会影响渠道列表、测速或其它功能；卡片会显示失败原因（凭据无效、限流、网络、无数据等）并允许稍后刷新。
+  - 自动额度展示的是接口返回的账号级用量，可能包含你在其它客户端上的调用。
+- **密钥安全**：本插件不保存任何密钥到自身状态文件；密钥只存放在 DSH 凭据库。测速记录只保存渠道、模型、时延、token 数、tok/s 与思考等级，不保存模型输出预览；上游错误写入状态、日志或返回给调用方前，会把已知密钥值及 `Bearer …`、`sk-…`、`api_key=…` 等常见凭据形态替换为 `[REDACTED]`。清除密钥只删除凭据库中保存的值，同名环境变量会重新生效。
+
+## English
+
+Channel manager adds a **Channels** page to the sidebar. It lists every registered model route plus `llm-pi-ai` providers, shows safe credential status (never secret values), lets you add/edit/remove custom pi-ai providers, set per-channel API keys in DSH's credential store, switch the default model, and run a tiny streaming speed probe. Built-in or other-plugin routes are listed read-only. See the Chinese sections above for details.

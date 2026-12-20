@@ -17,6 +17,6 @@
     "packages/*"
   ],
   "scripts": {
-    "test": "node --test packages/loom-quote/test/*.test.mjs"
+    "test": "node --test packages/loom-quote/test/*.test.mjs packages/channel-manager/test/*.test.mjs"
   }
 }

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Channel manager",
+    "description": "Manage every model channel in DSH from one page: inspect routes and credential status, add, edit or remove custom channels, switch the default model, and run a tiny speed probe. Open Channels in the sidebar."
+  }
+}

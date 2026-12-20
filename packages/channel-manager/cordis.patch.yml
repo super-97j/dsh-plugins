@@ -1,0 +1,3 @@
+- insert:
+    - id: channel-manager
+      name: 'dsh-channel-manager'
