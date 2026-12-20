@@ -1,0 +1,685 @@
+/**
+ * Client half of dsh-turn-speed.
+ *
+ * Adds a compact "turn average: NN.N tok/s" readout after each finished
+ * assistant reply, in the turn tail above its action row. Being in turnTail
+ * keeps it visible while browsing history (the action row itself is hidden
+ * until hover on earlier turns). The figure comes from the Host's `turnSpeed`
+ * projection; the browser never folds events.
+ */
+window.__ModuleLoader__.load({
+  id: 'dsh-turn-speed',
+  factory(require) {
+    const React = require('react')
+    const h = React.createElement
+
+    const NS = 'turnSpeed'
+    const SLOT = 'conversation.chat.turnTail'
+    const LIVE_SLOT = 'conversation.composer.dock'
+    const LIVE_REFRESH_MS = 500
+
+    const zh = {
+      label: '本轮均速',
+      speed: '{value} tok/s',
+      'tip.headline': '本轮均速 {value} tok/s（模型速度）',
+      'tip.breakdown': '{tokens} 计入速度的输出 tokens ÷ {seconds} 秒模型解码时间',
+      'tip.wall': '整轮用时 {seconds} 秒（含首字等待与工具调用，不计入速度）',
+      'tip.ttft': '平均首字延迟 {seconds} 秒（{steps} 步）',
+      'tip.steps': '共 {steps} 步',
+      'tip.expand': '点击展开速度明细',
+      'tip.collapse': '点击收起速度明细',
+      'details.tokens': '计入速度的输出 tokens',
+      'details.outputAll': '本轮上报输出 tokens',
+      'details.window.decode': '模型解码时间',
+      'details.window.span': '整步耗时（据此估算，速度为下界）',
+      'details.wall': '整轮用时（含等待与工具）',
+      'details.ttft': '平均首字延迟',
+      'details.ttftFirst': '第一步首字延迟',
+      'details.steps': '模型步数',
+      'unit.seconds': '{value} 秒',
+      'note.exact': '口径：本轮所有步骤计入速度的输出 tokens ÷ 模型解码时间（每步首字 → 消息完成），不含首字等待与工具调用。',
+      'note.estimated': '未记录到首字时刻，改用整步耗时估算；算出的速度是下界，不含工具调用。',
+      'live.label': '本轮实时',
+      'live.title': '本轮实时均速 ≈{value} tok/s',
+      'live.elapsed': '≈{tokens} 输出 tokens ÷ {seconds} 秒模型解码时间',
+      'live.elapsedReported': '{tokens} 输出 tokens ÷ {seconds} 秒模型解码时间',
+      'live.settled': '已结算 {steps} 步：{tokens} tokens',
+      'live.streaming': '正在生成 ≈{tokens} tokens',
+      'live.note': '整轮累计的模型速度：本轮所有步骤计入速度的输出 tokens ÷ 模型解码时间（首字 → 消息完成），不含首字等待与工具调用。每 0.5 秒刷新；正在生成的步骤按已输出字符估算，结算后以提供商上报的 tokens 为准。',
+    }
+    const en = {
+      label: 'Turn average',
+      speed: '{value} tok/s',
+      'tip.headline': 'Turn average {value} tok/s (model speed)',
+      'tip.breakdown': '{tokens} counted output tokens ÷ {seconds} s model decode time',
+      'tip.wall': 'Turn time {seconds} s (includes first-token wait and tool calls; not part of the speed)',
+      'tip.ttft': 'Average first-token latency {seconds} s ({steps} steps)',
+      'tip.steps': '{steps} steps',
+      'tip.expand': 'Click to show the speed details',
+      'tip.collapse': 'Click to hide the speed details',
+      'details.tokens': 'Output tokens counted in the speed',
+      'details.outputAll': 'Total reported output tokens this turn',
+      'details.window.decode': 'Model decode time',
+      'details.window.span': 'Whole-step time (speed is a lower bound)',
+      'details.wall': 'Turn time (incl. waits and tools)',
+      'details.ttft': 'Average first-token latency',
+      'details.ttftFirst': 'First step first-token latency',
+      'details.steps': 'Model steps',
+      'unit.seconds': '{value} s',
+      'note.exact': 'Basis: counted output tokens of all steps this turn ÷ model decode time (first token → completed message per step); first-token wait and tool calls are excluded.',
+      'note.estimated': 'No first-token time was recorded, so whole-step time is used; the speed is a lower bound and excludes tool time.',
+      'live.label': 'Live turn',
+      'live.title': 'Live turn average ≈{value} tok/s',
+      'live.elapsed': '≈{tokens} output tokens ÷ {seconds} s model decode time',
+      'live.elapsedReported': '{tokens} output tokens ÷ {seconds} s model decode time',
+      'live.settled': '{steps} settled steps: {tokens} tokens',
+      'live.streaming': '≈{tokens} tokens streaming',
+      'live.note': 'Whole-turn cumulative model speed: counted output tokens of all steps ÷ model decode time (first token → completed message), excluding first-token wait and tool calls. Refreshes every 0.5 s; the streaming step is estimated from emitted characters and replaced by the provider-reported tokens when it settles.',
+    }
+
+    const css = [
+      '.dsh-turn-speed-root{display:flex;flex-direction:column;align-items:flex-start;gap:8px;min-width:0;max-width:100%}',
+      '.dsh-turn-speed-trigger{display:inline-flex;align-items:center;gap:4px;height:calc(28px + var(--dsh-content-font-delta,0px));min-width:0;padding:4px 6px;border:none;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);font-family:inherit;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(24px + var(--dsh-content-font-delta,0px));font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer}',
+      '@media (hover: hover){.dsh-turn-speed-trigger:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}}',
+      '.dsh-turn-speed-trigger:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
+      '@media (prefers-reduced-motion: reduce){.dsh-turn-speed-trigger .dsh-turn-speed-chevron{transition:none}}',
+      '.dsh-turn-speed-trigger svg{width:calc(15px + var(--dsh-content-font-delta,0px));height:calc(15px + var(--dsh-content-font-delta,0px));flex:none}',
+      '.dsh-turn-speed-trigger .dsh-turn-speed-chevron{width:12px;height:12px;opacity:.75;transition:transform 120ms ease}',
+      '.dsh-turn-speed-trigger[aria-expanded="true"] .dsh-turn-speed-chevron{transform:rotate(180deg)}',
+      '.dsh-turn-speed-value{color:var(--dsw-alias-label-secondary)}',
+      '.dsh-turn-speed-details{box-sizing:border-box;display:flex;flex-direction:column;gap:8px;max-width:min(440px,100%);padding:12px 14px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-family:var(--dsw-font-family);font-size:12px;line-height:18px}',
+      '.dsh-turn-speed-grid{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 16px;margin:0}',
+      '.dsh-turn-speed-grid dt{color:var(--dsw-alias-label-tertiary)}',
+      '.dsh-turn-speed-grid dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}',
+      '.dsh-turn-speed-note{margin:0;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}',
+      '.dsh-turn-speed-live{position:fixed;z-index:2;display:inline-flex;align-items:center;gap:5px;margin:0;padding:0;border:none;background:transparent;color:var(--dsw-alias-label-deep-diving,var(--dsw-alias-label-secondary));font-family:inherit;font-size:calc(var(--dsh-content-font-size,14px) - 2px);line-height:calc(22px + var(--dsh-content-font-delta,0px));font-variant-numeric:tabular-nums;white-space:nowrap;transform:translateY(-50%);cursor:default}',
+      '.dsh-turn-speed-live svg{width:14px;height:14px;flex:none}',
+      '.dsh-turn-speed-live-value{opacity:.92}',
+    ].join('')
+
+    /** One decimal below 100 tok/s, whole tokens from there on. */
+    function formatSpeed(value) {
+      const clamped = Math.max(0, value)
+      if (clamped >= 100) return String(Math.round(clamped))
+      return (Math.round(clamped * 10) / 10).toFixed(1)
+    }
+
+    /** Integer token count with thousands separators. */
+    function formatCount(value) {
+      return String(Math.round(Math.max(0, value))).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+    }
+
+    /** Seconds from milliseconds, keeping a useful precision at both ends. */
+    function formatSeconds(ms) {
+      const seconds = Math.max(0, ms) / 1000
+      return seconds >= 10 ? seconds.toFixed(1) : seconds.toFixed(2)
+    }
+
+    /** Our own small gauge glyph; it inherits the trigger's theme colour. */
+    function GaugeIcon() {
+      return h('svg', {
+        viewBox: '0 0 16 16',
+        fill: 'none',
+        'aria-hidden': 'true',
+        focusable: 'false',
+      },
+        h('path', {
+          d: 'M2.7 10.6a5.3 5.3 0 0 1 10.6 0',
+          stroke: 'currentColor',
+          strokeWidth: 1.25,
+          strokeLinecap: 'round',
+        }),
+        h('path', {
+          d: 'M8 10.6 10.5 6.8',
+          stroke: 'currentColor',
+          strokeWidth: 1.3,
+          strokeLinecap: 'round',
+        }),
+        h('circle', { cx: 8, cy: 10.6, r: 1.1, fill: 'currentColor' }),
+      )
+    }
+
+    /** Disclosure chevron for the details panel. */
+    function ChevronIcon() {
+      return h('svg', {
+        className: 'dsh-turn-speed-chevron',
+        viewBox: '0 0 16 16',
+        fill: 'none',
+        'aria-hidden': 'true',
+        focusable: 'false',
+      }, h('path', {
+        d: 'M4 6l4 4 4-4',
+        stroke: 'currentColor',
+        strokeWidth: 1.3,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+      }))
+    }
+
+    const selectView = value => value ?? null
+
+    /**
+     * Visit every Chat view node in one snapshot. The store is an iterable in
+     * the current layout and `order` + `get()` also exists; handle both rather
+     * than depending on one private representation.
+     */
+    function visitChatNodes(snapshot, visit) {
+      if (snapshot === null || typeof snapshot !== 'object') return
+      const nodes = snapshot.nodes
+      if (nodes === null || nodes === undefined) return
+      if (Array.isArray(snapshot.order) && typeof nodes.get === 'function') {
+        for (let index = 0; index < snapshot.order.length; index += 1) {
+          const node = nodes.get(snapshot.order[index])
+          if (node !== undefined) visit(node)
+        }
+        return
+      }
+      if (typeof nodes.values !== 'function') return
+      const values = nodes.values()
+      if (values === null || values === undefined) return
+      if (typeof values[Symbol.iterator] === 'function') {
+        for (const node of values) visit(node)
+      } else if (Array.isArray(values)) {
+        for (let index = 0; index < values.length; index += 1) visit(values[index])
+      }
+    }
+
+    /** Add one string's character counts (ASCII vs. wide) to an accumulator. */
+    function addTextCounts(counts, text) {
+      if (typeof text !== 'string' || text === '') return
+      for (const character of text) {
+        counts.chars += 1
+        if (character.codePointAt(0) < 0x80) counts.ascii += 1
+        else counts.wide += 1
+      }
+    }
+
+    /**
+     * Count visible text and reasoning blocks only. Tool-call blocks in the
+     * assistant step do not carry their streamed arguments (DSH leaves
+     * `argsRaw` empty until the block closes), so those come from the
+     * streaming `tool-call` nodes instead.
+     */
+    function countVisibleChars(blocks) {
+      if (!Array.isArray(blocks)) return null
+      const counts = { chars: 0, ascii: 0, wide: 0 }
+      for (const block of blocks) {
+        if (block === null || typeof block !== 'object') continue
+        if (block.kind === 'text' || block.kind === 'reasoning') addTextCounts(counts, block.text)
+      }
+      return counts.chars === 0 ? null : counts
+    }
+
+    /**
+     * Count characters a streaming argument view has exposed so far.
+     * `PartialArguments` reads top-level fields lazily: string fields yield
+     * their decoded streaming prefix through `text(key)`, while a nested
+     * completed value yields through `value(key)`. Keys themselves are
+     * counted too; JSON punctuation is ignored (a negligible omission).
+     */
+    function countArgumentChars(args) {
+      if (args === null || typeof args !== 'object' || typeof args.keys !== 'function') return null
+      const counts = { chars: 0, ascii: 0, wide: 0 }
+      let keys
+      try {
+        keys = args.keys()
+      } catch (_error) {
+        return null
+      }
+      if (!Array.isArray(keys)) return null
+      for (const key of keys) {
+        addTextCounts(counts, key)
+        let text
+        if (typeof args.text === 'function') {
+          try { text = args.text(key) } catch (_error) { text = undefined }
+        }
+        if (typeof text === 'string') {
+          addTextCounts(counts, text)
+          continue
+        }
+        let value
+        if (typeof args.value === 'function') {
+          try { value = args.value(key) } catch (_error) { value = undefined }
+        }
+        if (value !== undefined) {
+          try {
+            const serialized = JSON.stringify(value)
+            if (typeof serialized === 'string') addTextCounts(counts, serialized)
+          } catch (_error) {
+            // A value that cannot be serialized simply contributes no estimate.
+          }
+        }
+      }
+      return counts.chars === 0 ? null : counts
+    }
+
+    /**
+     * Aggregate the step currently emitting output. Two live node kinds can
+     * carry it: a running `assistant-step` (text/reasoning blocks), and a
+     * `tool-call` node in `phase: 'preparing'` while the model streams its
+     * arguments. They can coexist for one step, so both feed one by-(turn,
+     * step) accumulator and the earliest observed time anchors the step.
+     *
+     * A tool-call node is ignored once its step has a settled assistant-step
+     * (the host projection already counts that step, so counting its
+     * arguments again would double-count). A dispatched tool (`phase: 'start'`)
+     * is not generation and contributes nothing.
+     */
+    function readStreamingStep(snapshot) {
+      if (snapshot === null || typeof snapshot !== 'object') return null
+      const settled = new Set()
+      visitChatNodes(snapshot, node => {
+        if (node === null || typeof node !== 'object' || node.kind !== 'assistant-step') return
+        const data = node.data
+        if (data === null || typeof data !== 'object') return
+        if (data.status !== 'running' && typeof data.turn === 'number' && typeof data.step === 'number') {
+          settled.add(String(data.turn) + ':' + String(data.step))
+        }
+      })
+
+      const steps = new Map()
+      const addSource = (turn, step, time, counts, reportedTokens) => {
+        const key = String(turn) + ':' + String(step)
+        let entry = steps.get(key)
+        if (entry === undefined) {
+          entry = { turn, step, startTime: null, chars: 0, ascii: 0, wide: 0, reportedTokens: null }
+          steps.set(key, entry)
+        }
+        if (typeof time === 'number' && Number.isFinite(time) && time > 0) {
+          entry.startTime = entry.startTime === null ? time : Math.min(entry.startTime, time)
+        }
+        if (counts !== null) {
+          entry.chars += counts.chars
+          entry.ascii += counts.ascii
+          entry.wide += counts.wide
+        }
+        if (reportedTokens !== null) entry.reportedTokens = reportedTokens
+      }
+
+      visitChatNodes(snapshot, node => {
+        if (node === null || typeof node !== 'object') return
+        if (node.kind === 'assistant-step') {
+          const data = node.data
+          if (data === null || typeof data !== 'object' || data.status !== 'running') return
+          if (typeof data.turn !== 'number' || typeof data.step !== 'number') return
+          const counts = countVisibleChars(data.blocks)
+          const reported = reportedOutputTokens(data.usage)
+          if (counts === null && reported === null) return
+          addSource(data.turn, data.step, data.time, counts, reported)
+          return
+        }
+        if (node.kind !== 'tool-call' || node.data === null || typeof node.data !== 'object') return
+        const root = node.data.root
+        if (root === null || typeof root !== 'object' || root.phase !== 'preparing') return
+        if (typeof root.turn !== 'number' || typeof root.step !== 'number') return
+        if (settled.has(String(root.turn) + ':' + String(root.step))) return
+        const counts = countArgumentChars(root.args) ?? { chars: 0, ascii: 0, wide: 0 }
+        addTextCounts(counts, typeof root.name === 'string' ? root.name : '')
+        if (counts.chars === 0) return
+        addSource(root.turn, root.step, root.time, counts, null)
+      })
+
+      let best = null
+      for (const entry of steps.values()) {
+        if (entry.startTime === null) continue
+        if (entry.chars === 0 && entry.reportedTokens === null) continue
+        if (best === null || entry.turn > best.turn
+          || (entry.turn === best.turn && entry.step > best.step)) {
+          best = entry
+        }
+      }
+      return best
+    }
+
+    /**
+     * Approximate tokens for text that has not settled yet. A stream carries
+     * characters, not token ids; the model is a rough character-density
+     * average (ASCII ≈ 3.5 chars per token, a wide character ≈ one token).
+     */
+    function estimateStreamTokens(counts) {
+      return Math.max(1, Math.round(counts.ascii / 3.5 + counts.wide))
+    }
+
+    /** Provider-reported output tokens of a live usage chunk, when one arrived. */
+    function reportedOutputTokens(usage) {
+      if (usage === null || typeof usage !== 'object') return null
+      const value = usage.outputTokens
+      return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
+    }
+
+    /**
+     * The turn currently open in the loaded Chat snapshot: its number and the
+     * `turn/start` time the running clock also uses. The location is read
+     * from the Chat node that owns the open turn.
+     */
+    function findOpenTurn(snapshot) {
+      let found = null
+      visitChatNodes(snapshot, node => {
+        const location = node !== null && typeof node === 'object' ? node.location : undefined
+        if (location === undefined || location === null) return
+        if (location.kind !== 'turn' && location.kind !== 'step') return
+        const turn = location.turn
+        if (turn === undefined || turn === null || turn.status !== 'open'
+          || typeof turn.turn !== 'number') return
+        const startTime = turn.start !== undefined && turn.start !== null
+          && typeof turn.start.time === 'number' ? turn.start.time : null
+        if (found === null || turn.turn > found.turn) found = { turn: turn.turn, startTime }
+      })
+      return found
+    }
+
+    /**
+     * The real-time whole-turn model speed: the output tokens counted across
+     * this turn's steps so far ÷ their summed model decode time (first token →
+     * completed message). First-token wait and tool execution are excluded —
+     * this is the model's throughput, not the wall-clock rate.
+     *
+     * Settled steps come from the host projection (`tokens` / `windowMs`); the
+     * streaming step adds its own tokens over the time since its first output.
+     * Between steps (tool running, waiting for the next token) the streaming
+     * step adds nothing, so the settled average stays visible unchanged. The
+     * number accumulates for the whole turn rather than resetting per call.
+     */
+    function readLiveReading(snapshot, view, now) {
+      const streaming = readStreamingStep(snapshot)
+      const openTurn = findOpenTurn(snapshot)
+      let turnNumber = streaming !== null
+        ? streaming.turn
+        : openTurn !== null ? openTurn.turn : null
+      if (turnNumber === null && view !== null && view !== undefined && view.turns !== undefined) {
+        // Fallback when the loaded window no longer carries the open Turn's
+        // location: the latest turn the projection has not seen end.
+        for (const key of Object.keys(view.turns)) {
+          const candidate = view.turns[key]
+          if (candidate === null || candidate === undefined) continue
+          if (candidate.endTime !== null && candidate.endTime !== undefined) continue
+          const number = Number(key)
+          if (Number.isFinite(number) && (turnNumber === null || number > turnNumber)) turnNumber = number
+        }
+      }
+      if (turnNumber === null) return null
+      const reading = view !== null && view !== undefined && view.turns !== undefined
+        ? view.turns[String(turnNumber)]
+        : undefined
+      const baseTokens = reading !== undefined && reading !== null
+        && typeof reading.tokens === 'number' && Number.isFinite(reading.tokens)
+        ? reading.tokens : 0
+      const baseMs = reading !== undefined && reading !== null
+        && typeof reading.windowMs === 'number' && Number.isFinite(reading.windowMs)
+        ? reading.windowMs : 0
+      const baseSteps = reading !== undefined && reading !== null
+        && typeof reading.steps === 'number' && Number.isFinite(reading.steps)
+        ? reading.steps : 0
+
+      let liveTokens = 0
+      let reported = false
+      let chars = 0
+      let elapsedMs = 0
+      if (streaming !== null) {
+        if (streaming.reportedTokens !== null) {
+          liveTokens = streaming.reportedTokens
+          reported = true
+        } else {
+          liveTokens = estimateStreamTokens(streaming)
+        }
+        chars = streaming.chars
+        // The streaming step's decode window: from its earliest output to now.
+        elapsedMs = Math.max(0, now - streaming.startTime)
+      }
+      const totalTokens = baseTokens + liveTokens
+      const totalMs = baseMs + elapsedMs
+      if (!(totalMs > 0) || !(totalTokens > 0)) return null
+      return {
+        turn: turnNumber,
+        step: streaming === null ? null : streaming.step,
+        streaming: streaming !== null,
+        elapsedMs,
+        baseTokens,
+        baseMs,
+        baseSteps,
+        liveTokens,
+        reported,
+        chars,
+        totalTokens,
+        totalMs,
+        tps: (totalTokens * 1000) / totalMs,
+      }
+    }
+
+    /**
+     * Slot entry: one per completed turn. Reads `turnSpeed.turns[turn]` from
+     * the host projection and shows the model speed for the whole turn —
+     * counted output tokens ÷ summed model decode time — plus an expandable
+     * breakdown. A turn without any token report renders nothing.
+     */
+    function TurnSpeedBadge(props) {
+      const [open, setOpen] = React.useState(false)
+      const t = typeof props.t === 'function' ? props.t : key => key
+      const useProjection = typeof props.useProjection === 'function' ? props.useProjection : null
+      const view = useProjection === null ? null : useProjection('turnSpeed', selectView)
+      const turn = props.turn
+      const turnNumber = turn !== null && typeof turn === 'object' && typeof turn.turn === 'number'
+        ? turn.turn
+        : null
+      if (view === null || view === undefined || turnNumber === null) return null
+      const reading = view.turns[String(turnNumber)]
+      if (reading === undefined || reading === null) return null
+
+      const tps = typeof reading.tps === 'number' && Number.isFinite(reading.tps)
+        ? reading.tps : null
+      if (tps === null) return null
+      const speed = formatSpeed(tps)
+      const display = (reading.estimated ? '≈' : '') + t('speed', { value: speed })
+      const seconds = formatSeconds(reading.windowMs ?? 0)
+      const hasWall = typeof reading.wallMs === 'number' && Number.isFinite(reading.wallMs)
+
+      const rows = [
+        h('dt', { key: 'tokens-label' }, t('details.tokens')),
+        h('dd', { key: 'tokens-value' }, formatCount(reading.tokens)),
+      ]
+      if (reading.outputTokens > reading.tokens) {
+        rows.push(
+          h('dt', { key: 'all-label' }, t('details.outputAll')),
+          h('dd', { key: 'all-value' }, formatCount(reading.outputTokens)),
+        )
+      }
+      rows.push(
+        h('dt', { key: 'window-label' }, t(reading.estimated ? 'details.window.span' : 'details.window.decode')),
+        h('dd', { key: 'window-value' }, t('unit.seconds', { value: seconds })),
+      )
+      if (hasWall) {
+        rows.push(
+          h('dt', { key: 'wall-label' }, t('details.wall')),
+          h('dd', { key: 'wall-value' }, t('unit.seconds', { value: formatSeconds(reading.wallMs) })),
+        )
+      }
+      if (reading.ttftMs !== null && reading.ttftMs !== undefined) {
+        rows.push(
+          h('dt', { key: 'ttft-label' }, t('details.ttft')),
+          h('dd', { key: 'ttft-value' }, t('unit.seconds', { value: formatSeconds(reading.ttftMs) })),
+        )
+      }
+      if (typeof reading.ttftSteps === 'number' && reading.ttftSteps > 1
+        && reading.ttftFirstMs !== null && reading.ttftFirstMs !== undefined) {
+        rows.push(
+          h('dt', { key: 'ttft-first-label' }, t('details.ttftFirst')),
+          h('dd', { key: 'ttft-first-value' }, t('unit.seconds', { value: formatSeconds(reading.ttftFirstMs) })),
+        )
+      }
+      rows.push(
+        h('dt', { key: 'steps-label' }, t('details.steps')),
+        h('dd', { key: 'steps-value' }, String(reading.steps)),
+      )
+
+      const tip = [
+        t('tip.headline', { value: speed }),
+        t('tip.breakdown', { tokens: formatCount(reading.tokens), seconds }),
+        ...(hasWall ? [t('tip.wall', { seconds: formatSeconds(reading.wallMs) })] : []),
+        ...(reading.ttftMs === null || reading.ttftMs === undefined
+          ? []
+          : [t('tip.ttft', {
+            seconds: formatSeconds(reading.ttftMs),
+            steps: typeof reading.ttftSteps === 'number' ? reading.ttftSteps : reading.steps,
+          })]),
+        t('tip.steps', { steps: reading.steps }),
+        open ? t('tip.collapse') : t('tip.expand'),
+      ].join('\n')
+
+      const panelId = 'dsh-turn-speed-details-' + String(props.seq)
+      return h('div', { className: 'dsh-turn-speed-root', 'data-turn-speed': reading.estimated ? 'estimated' : 'exact' },
+        h('button', {
+          type: 'button',
+          className: 'dsh-turn-speed-trigger',
+          title: tip,
+          'aria-expanded': open,
+          'aria-controls': panelId,
+          onClick: () => setOpen(value => !value),
+        },
+          h(GaugeIcon, { key: 'icon' }),
+          h('span', { className: 'dsh-turn-speed-label', key: 'label' }, t('label')),
+          h('span', { className: 'dsh-turn-speed-value', key: 'value' }, display),
+          h(ChevronIcon, { key: 'chevron' }),
+        ),
+        open
+          ? h('div', { id: panelId, className: 'dsh-turn-speed-details' },
+            h('dl', { className: 'dsh-turn-speed-grid' }, rows),
+            h('p', { className: 'dsh-turn-speed-note' },
+              t(reading.estimated ? 'note.estimated' : 'note.exact')),
+          )
+          : null,
+      )
+    }
+
+    /**
+     * Find the running indicator ("深度求索中，用时 24秒 …") and the right edge
+     * of its text so the live chip can sit just after it, on the same line.
+     * The chip is fixed-positioned and does not take part in the flow.
+     */
+    function measureRunningAnchor() {
+      if (typeof document === 'undefined') return null
+      const candidates = document.querySelectorAll('[data-chat-running]')
+      for (const running of candidates) {
+        if (running.hasAttribute('data-holding')) continue
+        const content = running.querySelector('[class*="runningContent"]')
+          ?? running.lastElementChild ?? running
+        const box = content.getBoundingClientRect()
+        if (box.width === 0 && box.height === 0) continue
+        if (typeof window !== 'undefined' && typeof window.innerHeight === 'number'
+          && (box.bottom < 0 || box.top > window.innerHeight)) return null
+        return { left: Math.round(box.right + 10), top: Math.round(box.top + box.height / 2) }
+      }
+      return null
+    }
+
+    /**
+     * Ambient entry (registered in the composer dock so it receives the
+     * session-scoped hooks; it renders nothing in the dock itself). Its one
+     * visible element is portalled to the document body and fixed beside the
+     * running indicator, e.g. "深度求索中，用时 24秒 …  ≈41.7 tok/s". It stays
+     * for the whole turn — across text, tool-call arguments, and the gaps
+     * between steps — and disappears when the turn ends.
+     */
+    function LiveTurnSpeed(props) {
+      const t = typeof props.t === 'function' ? props.t : key => key
+      const useProjection = typeof props.useProjection === 'function' ? props.useProjection : null
+      const view = useProjection === null ? null : useProjection('turnSpeed', selectView)
+      const snapshot = typeof props.useChat === 'function' ? props.useChat(value => value) : null
+      const running = typeof props.useSession === 'function'
+        ? props.useSession(session => session.running)
+        : false
+      const Portal = typeof props.useDocumentPortal === 'function' ? props.useDocumentPortal() : null
+      const [now, setNow] = React.useState(() => Date.now())
+      const [anchor, setAnchor] = React.useState(null)
+
+      React.useEffect(() => {
+        if (!running) return undefined
+        let frame = 0
+        const measure = () => { setAnchor(measureRunningAnchor()) }
+        const schedule = () => {
+          if (frame !== 0) return
+          frame = window.requestAnimationFrame(() => { frame = 0; measure() })
+        }
+        measure()
+        window.addEventListener('scroll', schedule, true)
+        window.addEventListener('resize', schedule)
+        const timer = window.setInterval(() => { setNow(Date.now()); measure() }, LIVE_REFRESH_MS)
+        return () => {
+          window.clearInterval(timer)
+          window.removeEventListener('scroll', schedule, true)
+          window.removeEventListener('resize', schedule)
+          if (frame !== 0) window.cancelAnimationFrame(frame)
+        }
+      }, [running])
+
+      if (!running || Portal === null) return null
+      const live = readLiveReading(snapshot, view, now)
+      if (live === null || anchor === null) return null
+      const speed = formatSpeed(live.tps)
+      const exactTokens = live.reported || live.liveTokens === 0
+      const tipLines = [
+        t('live.title', { value: speed }),
+        t(exactTokens ? 'live.elapsedReported' : 'live.elapsed', {
+          tokens: formatCount(live.totalTokens),
+          seconds: formatSeconds(live.totalMs),
+        }),
+      ]
+      if (live.baseSteps > 0) {
+        tipLines.push(t('live.settled', { steps: live.baseSteps, tokens: formatCount(live.baseTokens) }))
+      }
+      if (live.streaming && live.liveTokens > 0) {
+        tipLines.push(t('live.streaming', { tokens: formatCount(live.liveTokens) }))
+      }
+      tipLines.push(t('live.note'))
+      const tip = tipLines.join('\n')
+
+      return h(Portal, { key: 'turn-speed-live' },
+        h('span', {
+          className: 'dsh-turn-speed-live',
+          title: tip,
+          'aria-label': tip.replace(/\n/g, '; '),
+          'data-turn-speed-live': live.reported ? 'reported' : live.streaming ? 'estimated' : 'settled',
+          style: { left: anchor.left + 'px', top: anchor.top + 'px' },
+        },
+          h(GaugeIcon, { key: 'icon' }),
+          h('span', { className: 'dsh-turn-speed-live-value', key: 'value' }, '≈' + t('speed', { value: speed })),
+        ),
+      )
+    }
+
+    /** Put the stylesheet in the document while this plugin is active. */
+    function installStyles() {
+      if (typeof document === 'undefined') return () => {}
+      const tag = document.createElement('style')
+      tag.dataset.plugin = 'dsh-turn-speed'
+      tag.textContent = css
+      document.head.appendChild(tag)
+      return () => { tag.remove() }
+    }
+
+    return {
+      inject: ['slots', 'locale'],
+      apply(ctx) {
+        ctx.effect(installStyles, 'turn-speed: styles')
+        ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'turn-speed: dictionaries')
+        ctx.effect(() => ctx.slots.inject(SLOT, () => ctx.slots.register({
+          name: SLOT,
+          id: 'turn-speed',
+          order: 100,
+          locale: NS,
+        }, TurnSpeedBadge)), 'turn-speed: readout')
+        ctx.effect(() => ctx.slots.inject(LIVE_SLOT, () => ctx.slots.register({
+          name: LIVE_SLOT,
+          id: 'turn-speed-live',
+          order: 2,
+          locale: NS,
+        }, LiveTurnSpeed)), 'turn-speed: live readout')
+      },
+      /** Pure helpers exposed for tests; the renderer only uses inject/apply. */
+      formatSpeed,
+      formatCount,
+      formatSeconds,
+      readLiveReading,
+      measureRunningAnchor,
+    }
+  },
+})

@@ -1,0 +1,47 @@
+{
+  "name": "dsh-model-effort-memory",
+  "version": "0.1.0",
+  "description": "Remembers the reasoning effort chosen for each model and restores it the next time that model is selected.",
+  "license": "MIT",
+  "author": "super-97j",
+  "type": "module",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "reasoning-effort",
+    "model-selector",
+    "memory"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/super-97j/dsh-plugins.git",
+    "directory": "packages/model-effort-memory"
+  },
+  "homepage": "https://github.com/super-97j/dsh-plugins/tree/main/packages/model-effort-memory#readme",
+  "bugs": {
+    "url": "https://github.com/super-97j/dsh-plugins/issues"
+  },
+  "engines": {
+    "dsh": "^0.3.0-rc.4"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

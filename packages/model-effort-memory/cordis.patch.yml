@@ -1,0 +1,4 @@
+# dsh-model-effort-memory: host-only plugin row.
+- insert:
+    - id: model-effort-memory
+      name: 'dsh-model-effort-memory'

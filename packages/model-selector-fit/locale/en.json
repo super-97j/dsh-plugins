@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Full model name and reasoning effort",
+    "description": "Lets the composer's model selector grow to fit its content: the provider chip, the full model name and the selected reasoning effort stay visible instead of being cut off with an ellipsis. When the window truly cannot fit the text, the host's own compact icon-only behavior still applies. Styling only; model and effort selection is unchanged."
+  }
+}

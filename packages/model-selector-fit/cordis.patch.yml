@@ -1,0 +1,4 @@
+# dsh-model-selector-fit: styles only; the client half loads through dsh.client.
+- insert:
+    - id: model-selector-fit
+      name: 'dsh-model-selector-fit'

@@ -7,6 +7,9 @@
 | [dsh-loom-quote](packages/loom-quote) | 摘句：划选对话文字，写感悟、加图片、收藏、搜索，原文划线与气泡。 |
 | [dsh-turn-headings](packages/turn-headings) | 本轮目录：把当前这一轮回复的 Markdown 标题做成浮动目录，点击跳转，滚动高亮。 |
 | [dsh-channel-manager](packages/channel-manager) | 渠道管家：左侧渠道列表 + 右侧全部渠道卡片，查看余额 / 额度与今日用量，测速、设默认模型、增删改渠道，支持自定义排序。 |
+| [dsh-turn-speed](packages/turn-speed) | 每轮输出速度：生成中在「深度求索中，用时 …」右侧实时显示本轮整轮模型速度（tok/s），回复完成后在下方显示「本轮均速」并可展开明细；只算模型解码时间，不含工具调用与首字等待。 |
+| [dsh-model-selector-fit](packages/model-selector-fit) | 模型名与等级完整显示：让输入框的模型选择按钮按内容变宽，完整显示供应商标签、模型名和当前推理等级，不再被省略号截断。 |
+| [dsh-model-effort-memory](packages/model-effort-memory) | 模型推理等级记忆：记住每个模型上次手动选的推理等级，下次切回这个模型自动选回它；没选过的模型沿用默认等级。 |
 
 之后会陆续加入更多插件。每个子目录都是一个独立的 DSH 组合包（bundle），可以单独安装。在 DSH 的「插件」页安装对应包名，或在终端运行：
 
@@ -14,6 +17,9 @@
 dsh plugin --profile <profile> add dsh-loom-quote
 dsh plugin --profile <profile> add dsh-turn-headings
 dsh plugin --profile <profile> add dsh-channel-manager
+dsh plugin --profile <profile> add dsh-turn-speed
+dsh plugin --profile <profile> add dsh-model-selector-fit
+dsh plugin --profile <profile> add dsh-model-effort-memory
 ```
 
 把 `<profile>` 换成你的 profile 名（例如 `desktop`）。

@@ -1,0 +1,445 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+let definition
+globalThis.window = {
+  __ModuleLoader__: {
+    load(value) { definition = value },
+  },
+}
+await import('../client.js')
+
+const hookStores = {
+  badge: { states: [], index: 0 },
+  live: { states: [], index: 0 },
+}
+let activeStore = hookStores.badge
+
+const fakeReact = {
+  useState(initial) {
+    const store = activeStore
+    const index = store.index++
+    if (!(index in store.states)) {
+      store.states[index] = typeof initial === 'function' ? initial() : initial
+    }
+    return [store.states[index], value => {
+      store.states[index] = typeof value === 'function' ? value(store.states[index]) : value
+    }]
+  },
+  useEffect() {},
+  createElement(type, props, ...children) {
+    return { type, props: props ?? {}, children: children.flat(Infinity) }
+  },
+}
+
+const plugin = definition.factory(name => {
+  if (name === 'react') return fakeReact
+  throw new Error(`unexpected require: ${name}`)
+})
+
+function translate(dict) {
+  return (key, params = {}) => (dict[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => String(params[name]))
+}
+
+let component
+let liveComponent
+let localeDicts
+
+function render(reading, { dict = localeDicts.zh, turn = 1 } = {}) {
+  activeStore = hookStores.badge
+  activeStore.index = 0
+  const view = reading === null ? null : { turns: { [turn]: reading } }
+  return component({
+    t: translate(dict),
+    turn: { turn },
+    seq: 42,
+    useProjection(_key, select) { return select(view) },
+  })
+}
+
+function collectText(node) {
+  if (node === null || node === undefined) return ''
+  if (typeof node === 'string') return node
+  if (Array.isArray(node)) return node.map(collectText).join(' ')
+  return node.children.map(collectText).join(' ')
+}
+
+test('the client module registers its loader id and both slot entries', () => {
+  assert.equal(definition.id, 'dsh-turn-speed')
+  assert.deepEqual(plugin.inject, ['slots', 'locale'])
+
+  const slotNames = []
+  const registrations = []
+  let dictionaries
+  const ctx = {
+    effect(run) { const dispose = run(); assert.equal(typeof dispose, 'function'); return dispose },
+    locale: {
+      register(ns, value) {
+        dictionaries = { ns, value }
+        return () => {}
+      },
+    },
+    slots: {
+      inject(name, run) { slotNames.push(name); return run() },
+      register(options, value) { registrations.push({ options, component: value }); return () => {} },
+    },
+  }
+  plugin.apply(ctx)
+  assert.deepEqual(slotNames, ['conversation.chat.turnTail', 'conversation.composer.dock'])
+  assert.equal(registrations.length, 2)
+  const tail = registrations.find(entry => entry.options.id === 'turn-speed')
+  const live = registrations.find(entry => entry.options.id === 'turn-speed-live')
+  assert.equal(tail.options.name, 'conversation.chat.turnTail')
+  assert.equal(tail.options.locale, 'turnSpeed')
+  assert.equal(live.options.name, 'conversation.composer.dock')
+  assert.equal(live.options.order, 2)
+  assert.equal(live.options.locale, 'turnSpeed')
+  component = tail.component
+  liveComponent = live.component
+  assert.equal(dictionaries.ns, 'turnSpeed')
+  assert.equal(typeof dictionaries.value.zh.label, 'string')
+  assert.equal(typeof dictionaries.value.en.speed, 'string')
+  assert.equal(typeof dictionaries.value.zh['live.title'], 'string')
+  localeDicts = dictionaries.value
+})
+
+test('screen numbers are formatted consistently', () => {
+  assert.equal(plugin.formatSpeed(9.44), '9.4')
+  assert.equal(plugin.formatSpeed(9.46), '9.5')
+  assert.equal(plugin.formatSpeed(10.2), '10.2')
+  assert.equal(plugin.formatSpeed(96.4), '96.4')
+  assert.equal(plugin.formatSpeed(132.8), '133')
+  assert.equal(plugin.formatCount(1234567), '1,234,567')
+  assert.equal(plugin.formatSeconds(500), '0.50')
+  assert.equal(plugin.formatSeconds(12800), '12.8')
+})
+
+const settledReading = {
+  tps: 96.4, estimated: false, tokens: 1234, windowMs: 12800,
+  outputTokens: 1234, ttftMs: 820, ttftFirstMs: 600, ttftSteps: 2, steps: 2,
+  startTime: 1000, endTime: 43000, wallMs: 42000, wallTps: 1234000 / 42000,
+}
+
+test('a finished turn headlines the whole-turn model speed (decode time only)', () => {
+  activeStore = hookStores.badge
+  activeStore.index = 0
+  const out = render(settledReading)
+  assert.equal(out.props['data-turn-speed'], 'exact')
+  assert.match(out.props.className, /dsh-turn-speed-root/)
+  const button = out.children[0]
+  assert.equal(button.type, 'button')
+  assert.equal(button.props['aria-expanded'], false)
+  assert.equal(button.props['aria-controls'], 'dsh-turn-speed-details-42')
+  assert.match(button.props.title, /本轮均速 96\.4 tok\/s（模型速度）/)
+  assert.match(button.props.title, /1,234 计入速度的输出 tokens ÷ 12\.8 秒模型解码时间/)
+  assert.match(button.props.title, /整轮用时 42\.0 秒（含首字等待与工具调用，不计入速度）/)
+  assert.match(button.props.title, /首字延迟 0\.82 秒/)
+  assert.match(button.props.title, /共 2 步/)
+  assert.match(button.props.title, /点击展开速度明细/)
+  const text = collectText(out)
+  assert.match(text, /本轮均速/)
+  assert.match(text, /96\.4 tok\/s/)
+  assert.equal(out.children[1], null)
+})
+
+test('clicking expands a details panel with whole-turn and decode readings', () => {
+  activeStore = hookStores.badge
+  activeStore.index = 0
+  const before = render(settledReading)
+  before.children[0].props.onClick()
+  const out = render(settledReading)
+  assert.equal(out.children[0].props['aria-expanded'], true)
+  const panel = out.children[1]
+  assert.equal(panel.props.id, 'dsh-turn-speed-details-42')
+  const text = collectText(panel)
+  assert.match(text, /计入速度的输出 tokens/)
+  assert.match(text, /1,234/)
+  assert.match(text, /模型解码时间/)
+  assert.match(text, /12\.8 秒/)
+  assert.match(text, /整轮用时（含等待与工具）/)
+  assert.match(text, /42\.0 秒/)
+  assert.match(text, /首字延迟/)
+  assert.match(text, /0\.82 秒/)
+  assert.match(text, /平均首字延迟/)
+  assert.match(text, /第一步首字延迟/)
+  assert.match(text, /0\.60 秒/)
+  assert.match(text, /模型步数/)
+  assert.match(text, /口径：/)
+})
+
+test('a reading without a wall clock falls back to the decode average', () => {
+  activeStore = hookStores.badge
+  activeStore.index = 0
+  const out = render({
+    tps: 42.4, estimated: true, tokens: 212, windowMs: 5000,
+    outputTokens: 250, ttftMs: null, steps: 1,
+    startTime: null, endTime: null, wallMs: null, wallTps: null,
+  })
+  assert.equal(out.props['data-turn-speed'], 'estimated')
+  const button = out.children[0]
+  assert.match(collectText(button), /≈42\.4 tok\/s/)
+  assert.doesNotMatch(button.props.title, /整轮用时/)
+  assert.match(button.props.title, /212 计入速度的输出 tokens ÷ 5\.00 秒模型解码时间/)
+})
+
+test('no reading, or an unknown turn, renders nothing', () => {
+  activeStore = hookStores.badge
+  activeStore.index = 0
+  assert.equal(render(null), null)
+  const other = component({
+    t: key => key,
+    turn: { turn: 7 },
+    seq: 1,
+    useProjection: (_k, select) => select({ turns: { 1: settledReading } }),
+  })
+  assert.equal(other, null)
+})
+
+function snapshotFromNodes(nodes) {
+  const map = new Map(nodes.map((node, index) => [`n${index}`, node]))
+  return {
+    order: [...map.keys()],
+    nodes: {
+      get(key) { return map.get(key) },
+      values() { return map.values() },
+    },
+  }
+}
+
+function openTurnLocation(turn = 2, startTime = 10000) {
+  return {
+    kind: 'step',
+    turn: { turn, status: 'open', start: { time: startTime }, steps: [] },
+  }
+}
+
+function runningAssistant({ blocks, time = 10000, turn = 2, step = 3, usage }) {
+  const data = { status: 'running', turn, step, time, blocks }
+  if (usage !== undefined) data.usage = usage
+  return { kind: 'assistant-step', data, location: openTurnLocation(turn) }
+}
+
+function fakeArgs(fields) {
+  return {
+    keys() { return Object.keys(fields) },
+    text(key) { return typeof fields[key] === 'string' ? fields[key] : undefined },
+    value(key) { return typeof fields[key] === 'string' ? undefined : fields[key] },
+  }
+}
+
+function preparingTool({ name = 'search', fields = {}, time = 10000, turn = 2, step = 3 }) {
+  return {
+    kind: 'tool-call',
+    data: {
+      root: {
+        phase: 'preparing', callId: 'call-1', name, turn, step, time, subCalls: [], args: fakeArgs(fields),
+      },
+    },
+  }
+}
+
+const openView = {
+  turns: {
+    2: {
+      tps: null, estimated: false, tokens: 100, windowMs: 1000, outputTokens: 100,
+      ttftMs: 500, steps: 1, startTime: 10000, endTime: null, wallMs: null, wallTps: null,
+    },
+  },
+}
+
+test('the live reading is the whole-turn model speed: tokens ÷ model decode time', () => {
+  const snapshot = snapshotFromNodes([
+    runningAssistant({
+      time: 10000,
+      blocks: [{ kind: 'text', text: 'hello' }, { kind: 'reasoning', text: '你好' }],
+    }),
+  ])
+  const live = plugin.readLiveReading(snapshot, openView, 12000)
+  assert.ok(live !== null)
+  assert.equal(live.turn, 2)
+  assert.equal(live.step, 3)
+  assert.equal(live.streaming, true)
+  assert.equal(live.elapsedMs, 2000)
+  assert.equal(live.baseTokens, 100)
+  assert.equal(live.baseMs, 1000)
+  assert.equal(live.baseSteps, 1)
+  // round(5 / 3.5 + 2) = 3
+  assert.equal(live.liveTokens, 3)
+  assert.equal(live.reported, false)
+  assert.equal(live.totalTokens, 103)
+  assert.equal(live.totalMs, 3000)
+  assert.equal(live.tps, (103 * 1000) / 3000)
+})
+
+test('between steps the settled model average stays visible, unchanged by tool time', () => {
+  // No running assistant-step: e.g. a tool is executing. Tool time is not
+  // model decode time, so the settled average stays exactly as it was.
+  const snapshot = snapshotFromNodes([{ kind: 'tool-call', data: { root: { phase: 'start' } }, location: openTurnLocation(2) }])
+  const live = plugin.readLiveReading(snapshot, openView, 15000)
+  assert.ok(live !== null)
+  assert.equal(live.streaming, false)
+  assert.equal(live.liveTokens, 0)
+  assert.equal(live.totalTokens, 100)
+  assert.equal(live.elapsedMs, 0)
+  assert.equal(live.totalMs, 1000)
+  assert.equal(live.tps, (100 * 1000) / 1000)
+})
+
+test('the turn number can come from the host projection alone', () => {
+  const snapshot = snapshotFromNodes([{ kind: 'user', data: {} }])
+  const live = plugin.readLiveReading(snapshot, openView, 12000)
+  assert.ok(live !== null)
+  assert.equal(live.turn, 2)
+  assert.equal(live.elapsedMs, 0)
+  assert.equal(live.tps, (100 * 1000) / 1000)
+})
+
+test('a provider-reported usage chunk is preferred over the character estimate', () => {
+  const snapshot = snapshotFromNodes([
+    runningAssistant({ time: 10000, blocks: [{ kind: 'text', text: 'hello' }], usage: { outputTokens: 41 } }),
+  ])
+  const live = plugin.readLiveReading(snapshot, openView, 12000)
+  assert.equal(live.liveTokens, 41)
+  assert.equal(live.reported, true)
+  assert.equal(live.totalTokens, 141)
+  assert.equal(live.totalMs, 3000)
+  assert.equal(live.tps, (141 * 1000) / 3000)
+})
+
+test('streaming tool-call arguments count toward the turn', () => {
+  const snapshot = snapshotFromNodes([
+    preparingTool({ name: 'search', fields: { q: 'hello' }, time: 10000 }),
+  ])
+  const live = plugin.readLiveReading(snapshot, openView, 12000)
+  assert.ok(live !== null)
+  // 'search' (6) + 'q' (1) + 'hello' (5) = 12 ASCII -> round(12 / 3.5) = 3
+  assert.equal(live.liveTokens, 3)
+  assert.equal(live.reported, false)
+  assert.equal(live.totalTokens, 103)
+  // A dispatched tool is not model generation: the live number stays for the
+  // whole turn but adds no tokens and no decode time.
+  const dispatched = snapshotFromNodes([{
+    kind: 'tool-call',
+    data: { root: { ...snapshot.nodes.get('n0').data.root, phase: 'start', argsRaw: '{"q":"hello"}' } },
+  }])
+  const waiting = plugin.readLiveReading(dispatched, openView, 12000)
+  assert.equal(waiting.streaming, false)
+  assert.equal(waiting.liveTokens, 0)
+  assert.equal(waiting.totalTokens, 100)
+  assert.equal(waiting.totalMs, 1000)
+})
+
+test('text and tool-call arguments of one step add up; a settled step is not counted twice', () => {
+  const snapshot = snapshotFromNodes([
+    {
+      kind: 'assistant-step',
+      data: {
+        status: 'running', turn: 2, step: 3, time: 10000,
+        blocks: [{ kind: 'text', text: 'hi' }, { kind: 'tool-call', name: 'search', argsRaw: '' }],
+      },
+    },
+    preparingTool({ name: 'x', fields: { a: 'bc' }, time: 10000 }),
+  ])
+  const live = plugin.readLiveReading(snapshot, openView, 12000)
+  // 'hi' (2) + 'x' (1) + 'a' (1) + 'bc' (2) = 6 ASCII -> round(6 / 3.5) = 2
+  assert.equal(live.chars, 6)
+  assert.equal(live.liveTokens, 2)
+  assert.equal(live.totalTokens, 102)
+
+  const settledSnapshot = snapshotFromNodes([
+    { kind: 'assistant-step', data: { status: 'settled', turn: 2, step: 3, time: 10000, blocks: [] } },
+    preparingTool({ name: 'search', fields: { q: 'hello' }, time: 10000 }),
+  ])
+  const settledLive = plugin.readLiveReading(settledSnapshot, openView, 12000)
+  assert.equal(settledLive.streaming, false)
+  assert.equal(settledLive.liveTokens, 0)
+  assert.equal(settledLive.totalTokens, 100)
+  assert.equal(settledLive.totalMs, 1000)
+})
+
+test('no open turn or no tokens yet yields no live reading', () => {
+  assert.equal(plugin.readLiveReading(snapshotFromNodes([]), null, 12000), null)
+  const emptyView = { turns: { 2: { ...openView.turns['2'], tokens: 0, windowMs: 0, outputTokens: 0, steps: 0 } } }
+  assert.equal(plugin.readLiveReading(snapshotFromNodes([{ kind: 'user', data: {} }]), emptyView, 12000), null)
+})
+
+function liveProps(snapshot, view, { running = true, anchor } = {}) {
+  if (anchor !== undefined) hookStores.live.states[1] = anchor
+  return {
+    t: translate(localeDicts.zh),
+    useProjection: (_key, select) => select(view),
+    useChat: select => select(snapshot),
+    useSession: select => select({ running }),
+    useDocumentPortal: () => 'portal',
+  }
+}
+
+test('the live entry portals a fixed chip just after the running indicator', () => {
+  const snapshot = snapshotFromNodes([
+    runningAssistant({
+      time: 10000,
+      blocks: [{ kind: 'text', text: 'hello' }, { kind: 'reasoning', text: '你好' }],
+    }),
+  ])
+  const originalNow = Date.now
+  Date.now = () => 12000
+  try {
+    activeStore = hookStores.live
+    activeStore.index = 0
+    hookStores.live.states = []
+    const out = liveComponent(liveProps(snapshot, openView, { anchor: { left: 520, top: 310 } }))
+    assert.equal(out.type, 'portal')
+    const chip = out.children[0]
+    assert.equal(chip.props.className, 'dsh-turn-speed-live')
+    assert.equal(chip.props['data-turn-speed-live'], 'estimated')
+    assert.equal(chip.props.style.left, '520px')
+    assert.equal(chip.props.style.top, '310px')
+    assert.match(chip.props.title, /本轮实时均速 ≈34\.3 tok\/s/)
+    assert.match(chip.props.title, /≈103 输出 tokens ÷ 3\.00 秒模型解码时间/)
+    assert.match(chip.props.title, /已结算 1 步：100 tokens/)
+    assert.match(chip.props.title, /正在生成 ≈3 tokens/)
+    assert.match(collectText(chip), /≈34\.3 tok\/s/)
+  } finally {
+    Date.now = originalNow
+  }
+})
+
+test('the live entry hides when the session is not running or the indicator is missing', () => {
+  const snapshot = snapshotFromNodes([
+    runningAssistant({ time: 10000, blocks: [{ kind: 'text', text: 'hello' }] }),
+  ])
+  const originalNow = Date.now
+  Date.now = () => 12000
+  try {
+    activeStore = hookStores.live
+    activeStore.index = 0
+    hookStores.live.states = []
+    assert.equal(liveComponent(liveProps(snapshot, openView, { running: false, anchor: { left: 520, top: 310 } })), null)
+    activeStore.index = 0
+    hookStores.live.states[1] = null
+    assert.equal(liveComponent(liveProps(snapshot, openView)), null)
+  } finally {
+    Date.now = originalNow
+  }
+})
+
+test('measureRunningAnchor finds the visible running indicator and returns its text end', () => {
+  const originalDocument = globalThis.document
+  const box = { left: 10, right: 410, top: 600, bottom: 628, width: 400, height: 28 }
+  const content = { getBoundingClientRect: () => box }
+  const hidden = { hasAttribute: name => name === 'data-holding' }
+  const visible = {
+    hasAttribute: () => false,
+    querySelector: selector => selector === '[class*="runningContent"]' ? content : null,
+    lastElementChild: content,
+  }
+  globalThis.document = { querySelectorAll: selector => selector === '[data-chat-running]' ? [hidden, visible] : [] }
+  try {
+    assert.deepEqual(plugin.measureRunningAnchor(), { left: 420, top: 614 })
+    globalThis.document = { querySelectorAll: () => [] }
+    assert.equal(plugin.measureRunningAnchor(), null)
+  } finally {
+    if (originalDocument === undefined) delete globalThis.document
+    else globalThis.document = originalDocument
+  }
+})

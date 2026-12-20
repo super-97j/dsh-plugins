@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Per-model reasoning effort memory",
+    "description": "Remembers the reasoning effort you last picked manually for each model (low / high / max) and selects it again the next time you switch to that model. Models you never picked an effort for keep their default (currently High). Memory is kept per provider + model in ~/.dsh/storages/model-effort-memory.json and survives restarts. Only model switches in the selector are affected."
+  }
+}

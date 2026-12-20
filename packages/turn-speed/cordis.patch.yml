@@ -1,0 +1,4 @@
+# dsh-turn-speed: host projection row; the client half loads through dsh.client.
+- insert:
+    - id: turn-speed
+      name: 'dsh-turn-speed'
