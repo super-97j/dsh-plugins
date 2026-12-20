@@ -149,7 +149,7 @@ test('memberPriceOf converts a USD allowance into CNY when the fee is in CNY', a
   assert.ok(Math.abs(fromQuota.discount - 140 / (60 * 6.7038)) < 1e-9)
 })
 
-test('planPayback compares the since-start list price against the fees paid so far', async () => {
+test('planPayback compares the current cycle list price against one monthly fee, plus cumulative totals', async () => {
   let captured
   globalThis.window = { __ModuleLoader__: { load(entry) { captured = entry } } }
   await import('../client.js?test=' + Date.now())
@@ -162,21 +162,29 @@ test('planPayback compares the since-start list price against the fees paid so f
     day: '2026-12-20', currency: 'CNY', symbol: '¥', rates: { USD: 1, CNY: 6.7038 },
     month: { byProvider: { alpha: { cost: 10 } } },
     since: { alpha: { from: '2026-11-20', cost: 200 } },
+    cycle: { alpha: { from: '2026-12-20', next: '2027-01-20', cost: 120 } },
   }
-  // Started 11-20 → one month in → paid ¥140, list price since start ¥200 → paid back by ¥60.
+  // Started 11-20 → current cycle 12-20 → 01-20: list ¥120 vs fee ¥140 → not paid back yet.
+  // Cumulative since start ¥200 vs one month paid ¥140 → paid back by ¥60.
   const pb = plugin.planPayback('alpha', { fee: 140, currency: 'CNY', startedAt: '2026-11-20' }, usage)
   assert.equal(pb.basis, 'since')
   assert.equal(pb.months, 1)
-  assert.equal(pb.used, 200)
+  assert.equal(pb.cycleFrom, '2026-12-20')
+  assert.equal(pb.cycleNext, '2027-01-20')
+  assert.equal(pb.used, 120)
   assert.equal(pb.paid, 140)
-  assert.equal(pb.done, true)
-  assert.equal(pb.diff, 60)
+  assert.equal(pb.done, false)
+  assert.equal(pb.diff, 20)
+  assert.equal(pb.cumulative, 200)
+  assert.equal(pb.paidAll, 140)
+  assert.equal(pb.allDone, true)
+  assert.equal(pb.allDiff, 60)
 
-  // Started 10-20 → two months in → paid ¥280 → still short.
+  // Started 10-20 → two months paid → cumulative ¥200 vs ¥280 → still short.
   const pb2 = plugin.planPayback('alpha', { fee: 140, currency: 'CNY', startedAt: '2026-10-20' }, usage)
   assert.equal(pb2.months, 2)
-  assert.equal(pb2.paid, 280)
-  assert.equal(pb2.done, false)
+  assert.equal(pb2.paidAll, 280)
+  assert.equal(pb2.allDone, false)
 
   // No start date → falls back to this calendar month vs one monthly fee.
   const pb3 = plugin.planPayback('alpha', { fee: 140, currency: 'CNY' }, usage)

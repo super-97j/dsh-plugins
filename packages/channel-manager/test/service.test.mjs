@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createChannelManager } from '../lib/service.js'
+import { createChannelManager, cycleBoundsOf } from '../lib/service.js'
 import { createChannelStore } from '../lib/store.js'
 import { dayKeyOf } from '../lib/usage.js'
 
@@ -565,6 +565,9 @@ test('a plan start date drives the since-start cumulative usage and is validated
       assert.equal(snapshot.plans.alpha.startedAt, day)
       assert.equal(snapshot.usage.since.alpha.from, day)
       assert.ok(Math.abs(snapshot.usage.since.alpha.cost - 0.15 * 6.7038) < 1e-6, String(snapshot.usage.since.alpha.cost))
+      assert.equal(snapshot.usage.cycle.alpha.from, day)
+      assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(snapshot.usage.cycle.alpha.next))
+      assert.ok(Math.abs(snapshot.usage.cycle.alpha.cost - 0.15 * 6.7038) < 1e-6)
       await assert.rejects(
         () => manager.savePlan({ provider: 'alpha', fee: 39, startedAt: '2026/12/01' }),
         /开通日期格式/,
@@ -573,4 +576,14 @@ test('a plan start date drives the since-start cumulative usage and is validated
       alpha: { displayName: 'Alpha', apiKeyEnv: 'ALPHA_KEY', models: [{ id: 'm1', name: 'Model One' }] },
     })
   })
+})
+
+
+test('cycleBoundsOf returns the current monthly anniversary window', () => {
+  assert.deepEqual(cycleBoundsOf('2026-11-20', '2026-12-20'), { from: '2026-12-20', next: '2027-01-20' })
+  assert.deepEqual(cycleBoundsOf('2026-11-25', '2026-12-20'), { from: '2026-11-25', next: '2026-12-25' })
+  assert.deepEqual(cycleBoundsOf('2026-12-19', '2026-12-20'), { from: '2026-12-19', next: '2027-01-19' })
+  assert.deepEqual(cycleBoundsOf('2026-12-20', '2026-12-20'), { from: '2026-12-20', next: '2027-01-20' })
+  // Month-end anniversaries clamp to the last day of shorter months.
+  assert.deepEqual(cycleBoundsOf('2026-01-31', '2026-02-28'), { from: '2026-02-28', next: '2026-03-31' })
 })

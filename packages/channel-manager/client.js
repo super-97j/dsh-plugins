@@ -64,11 +64,12 @@ window.__ModuleLoader__.load({
       planPaybackLeft: '还差 {left} 回本',
       planTodayLine: '今日原价 {list} → 会员折算 {member}',
       planTodayTitle: '今日套餐',
-      planSinceLine: '开通 {date} · 累计原价 {used} / 已付 {paid}（{months} 个月）',
+      planCycleLine: '本周期 {from} → {next} · 原价 {used} / 月费 {paid}',
+      planCumulativeLine: '累计 原价 {used} / 已付 {paid}（{months} 个月）',
       planFieldStartedAt: '开通日期（选填）',
       planSummaryTitle: '套餐合计',
       planSummaryToday: '今日 {amount}',
-      planSummaryCumulative: '累计原价 {used} / 已付 {paid}',
+      planSummaryCumulative: '本周期原价 {used} / 月费 {paid}',
       planSummaryPayback: '已回本 {done}/{total}',
       usageDetailTitle: '今日用量',
       usageCalls: '{n} 次调用',
@@ -307,11 +308,12 @@ window.__ModuleLoader__.load({
       planPaybackLeft: '{left} short of paying back',
       planTodayLine: 'Today list {list} → member {member}',
       planTodayTitle: 'Plans today',
-      planSinceLine: 'Since {date} · list price {used} / paid {paid} ({months} mo)',
+      planCycleLine: 'This cycle {from} → {next} · list {used} / fee {paid}',
+      planCumulativeLine: 'Total list {used} / paid {paid} ({months} mo)',
       planFieldStartedAt: 'Start date (optional)',
       planSummaryTitle: 'Plans total',
       planSummaryToday: 'today {amount}',
-      planSummaryCumulative: 'list price {used} / paid {paid}',
+      planSummaryCumulative: 'cycle list {used} / fee {paid}',
       planSummaryPayback: 'paid back {done}/{total}',
       usageDetailTitle: 'Today’s usage',
       usageCalls: '{n} calls',
@@ -2148,9 +2150,16 @@ window.__ModuleLoader__.load({
       const startedAt = typeof plan.startedAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(plan.startedAt) ? plan.startedAt : ''
       if (startedAt) {
         const months = monthsSince(startedAt, usage?.day)
-        const used = Number(usage?.since?.[provider]?.cost) || 0
-        const paid = feeCny * months
-        return { basis: 'since', from: startedAt, months, used, paid, done: used >= paid, diff: Math.abs(used - paid) }
+        const cyc = usage?.cycle?.[provider] || {}
+        const used = Number(cyc.cost) || 0
+        const cumulative = Number(usage?.since?.[provider]?.cost) || 0
+        const paidAll = feeCny * months
+        return {
+          basis: 'since', from: startedAt, months,
+          cycleFrom: cyc.from || startedAt, cycleNext: cyc.next || '',
+          used, paid: feeCny, done: used >= feeCny, diff: Math.abs(used - feeCny),
+          cumulative, paidAll, allDone: cumulative >= paidAll, allDiff: Math.abs(cumulative - paidAll),
+        }
       }
       const used = Number(usage?.month?.byProvider?.[provider]?.cost) || 0
       return { basis: 'month', from: '', months: 1, used, paid: feeCny, done: used >= feeCny, diff: Math.abs(used - feeCny) }
@@ -2169,25 +2178,35 @@ window.__ModuleLoader__.load({
         : ''
       const payback = planPayback(provider, plan, usage)
       const money = value => formatUsageMoney(value, usage)
-      const detail = payback.basis === 'since'
-        ? t('planSinceLine', {
-            date: payback.from,
-            used: money(payback.used),
-            paid: money(payback.paid),
-            months: payback.months,
-          })
-        : t('planMonthLine', { cost: money(payback.used), fee: money(payback.paid) })
+      const statusOf = (done, diff) => (done
+        ? t('planPaybackDone', { over: money(diff) })
+        : t('planPaybackLeft', { left: money(diff) }))
       return h('div', { className: 'chm-plan' },
         h('span', { className: 'chm-plan-badge' }, t('planBadge')),
         h('span', { className: 'chm-plan-text' },
           t('planLine', { tier: plan.tier || '—', fee: feeText }),
           plan.allowance ? t('planAllowanceSuffix', { amount: allowanceText }) : '',
         ),
-        h('span', { className: 'chm-plan-payback' },
-          detail,
-          ' · ',
-          payback.done ? t('planPaybackDone', { over: money(payback.diff) }) : t('planPaybackLeft', { left: money(payback.diff) }),
-        ),
+        payback.basis === 'since'
+          ? h(React.Fragment, null,
+              h('span', { className: 'chm-plan-payback' },
+                t('planCycleLine', {
+                  from: payback.cycleFrom, next: payback.cycleNext,
+                  used: money(payback.used), paid: money(payback.paid),
+                }),
+                ' · ', statusOf(payback.done, payback.diff),
+              ),
+              h('span', { className: 'chm-plan-payback' },
+                t('planCumulativeLine', {
+                  used: money(payback.cumulative), paid: money(payback.paidAll), months: payback.months,
+                }),
+                ' · ', statusOf(payback.allDone, payback.allDiff),
+              ),
+            )
+          : h('span', { className: 'chm-plan-payback' },
+              t('planMonthLine', { cost: money(payback.used), fee: money(payback.paid) }),
+              ' · ', statusOf(payback.done, payback.diff),
+            ),
       )
     }
 

@@ -192,6 +192,29 @@ async function describeCredential(credentials, provider, raw) {
   return { kind: 'none', configured: false, writable: false }
 }
 
+/**
+ * Current billing cycle of a monthly plan: the latest monthly anniversary of
+ * `startedAt` on or before `dayKey`, plus the next anniversary (next reset).
+ */
+export function cycleBoundsOf(startedAt, dayKey) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(startedAt || ''))
+  const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dayKey || ''))
+  if (!m || !d) return { from: dayKey, next: dayKey }
+  const anniversaryDay = (year, month) => Math.min(Number(m[3]), new Date(year, month, 0).getDate())
+  let year = Number(d[1])
+  let month = Number(d[2])
+  if (Number(d[3]) < anniversaryDay(year, month)) {
+    month -= 1
+    if (month === 0) { month = 12; year -= 1 }
+  }
+  const from = `${year}-${String(month).padStart(2, '0')}-${String(anniversaryDay(year, month)).padStart(2, '0')}`
+  let nextYear = year
+  let nextMonth = month + 1
+  if (nextMonth === 13) { nextMonth = 1; nextYear += 1 }
+  const next = `${nextYear}-${String(nextMonth).padStart(2, '0')}-${String(anniversaryDay(nextYear, nextMonth)).padStart(2, '0')}`
+  return { from, next }
+}
+
 export function createChannelManager(ctx, { store, config = {} } = {}) {
   const timeoutValue = Number(config?.testTimeoutMs)
   const testTimeoutMs = Number.isFinite(timeoutValue)
@@ -238,24 +261,38 @@ export function createChannelManager(ctx, { store, config = {} } = {}) {
       } catch {
         monthByProvider = {}
       }
-      // Cumulative list price since each plan's start date (for payback).
+      // Cumulative list price since each plan's start date, plus the current
+      // billing cycle's list price (latest monthly anniversary → today).
       const since = {}
+      const cycle = {}
       try {
         const stored = store?.read ? await store.read() : null
         const plans = isRecord(stored?.plans) ? stored.plans : {}
         const ranges = new Map()
+        const rangeFor = (from) => {
+          if (!ranges.has(from)) ranges.set(from, computeRangeUsage({ fromDay: from, toDay: day }))
+          return ranges.get(from)
+        }
         for (const [provider, plan] of Object.entries(plans)) {
-          const from = typeof plan?.startedAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(plan.startedAt)
+          const startedAt = typeof plan?.startedAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(plan.startedAt)
             ? plan.startedAt
             : null
-          if (!from) continue
-          if (!ranges.has(from)) ranges.set(from, computeRangeUsage({ fromDay: from, toDay: day }))
-          const row = ranges.get(from)[provider]
+          if (!startedAt) continue
+          const row = rangeFor(startedAt)[provider]
           since[provider] = {
-            from,
+            from: startedAt,
             cost: Number(row?.cost) || 0,
             calls: Number(row?.calls) || 0,
             tokens: Number(row?.tokens) || 0,
+          }
+          const bounds = cycleBoundsOf(startedAt, day)
+          const cycleRow = rangeFor(bounds.from)[provider]
+          cycle[provider] = {
+            from: bounds.from,
+            next: bounds.next,
+            cost: Number(cycleRow?.cost) || 0,
+            calls: Number(cycleRow?.calls) || 0,
+            tokens: Number(cycleRow?.tokens) || 0,
           }
         }
       } catch {
@@ -270,6 +307,7 @@ export function createChannelManager(ctx, { store, config = {} } = {}) {
         byProvider,
         month: { key: monthKey, byProvider: monthByProvider },
         since,
+        cycle,
       }
       usageCache = { at: now, value }
       return value
