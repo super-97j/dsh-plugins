@@ -478,6 +478,7 @@ export function createChannelManager(ctx, { store, config = {} } = {}) {
   }
 
   let quotaCache = { at: 0, value: null }
+  let accountBalanceCache = { at: 0, value: null }
   function invalidateQuotaCache() {
     quotaCache = { at: 0, value: null }
   }
@@ -589,6 +590,37 @@ export function createChannelManager(ctx, { store, config = {} } = {}) {
     const snapshot = { at: Date.now(), quotas: map }
     quotaCache = { at: snapshot.at, value: snapshot }
     return snapshot
+  }
+
+  /**
+   * Remaining balance of the signed-in DeepSeek account wallet (the
+   * "DeepSeek Account" route), shown separately from membership plans.
+   */
+  async function accountBalance({ fresh = false } = {}) {
+    const now = Date.now()
+    if (!fresh && accountBalanceCache.value && now - accountBalanceCache.at < 30_000) {
+      return accountBalanceCache.value
+    }
+    let value = null
+    try {
+      const quota = await queryDeepSeekAccountBalance(ctx.get('deepseekAccount'))
+      if (quota?.status === 'ok') {
+        const win = (quota.windows || []).find(w => w && w.unit === 'currency' && Number.isFinite(Number(w.remaining)))
+        if (win) {
+          value = {
+            provider: 'deepseek-account',
+            remaining: Number(win.remaining),
+            currency: win.currency === 'USD' ? 'USD' : 'CNY',
+            ...(Number.isFinite(Number(win.grantedBalance)) ? { granted: Number(win.grantedBalance) } : {}),
+            ...(Number.isFinite(Number(win.toppedUpBalance)) ? { toppedUp: Number(win.toppedUpBalance) } : {}),
+          }
+        }
+      }
+    } catch {
+      value = null
+    }
+    accountBalanceCache = { at: now, value }
+    return value
   }
 
   async function saveManualQuota(input) {
@@ -1055,6 +1087,7 @@ export function createChannelManager(ctx, { store, config = {} } = {}) {
   return {
     state,
     quotas,
+    accountBalance,
     usage: usageSummary,
     savePlan,
     clearPlan,

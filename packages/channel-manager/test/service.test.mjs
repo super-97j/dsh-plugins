@@ -587,3 +587,28 @@ test('cycleBoundsOf returns the current monthly anniversary window', () => {
   // Month-end anniversaries clamp to the last day of shorter months.
   assert.deepEqual(cycleBoundsOf('2026-01-31', '2026-02-28'), { from: '2026-02-28', next: '2026-03-31' })
 })
+
+test('accountBalance reports the DeepSeek account wallet balance separately', async () => {
+  await withManager(async ({ manager, services }) => {
+    // No DeepSeek account service → no balance.
+    assert.equal(await manager.accountBalance(), null)
+    services.deepseekAccount = {
+      async getBalance() {
+        return {
+          status: 'ready',
+          value: [{ currency: 'CNY', balance: 6.4 }],
+          bonusWallets: [{ currency: 'CNY', balance: 0.0087 }],
+        }
+      },
+    }
+    const balance = await manager.accountBalance({ fresh: true })
+    assert.equal(balance.provider, 'deepseek-account')
+    assert.equal(balance.currency, 'CNY')
+    assert.ok(Math.abs(balance.remaining - 6.4087) < 1e-9)
+    assert.ok(Math.abs(balance.toppedUp - 6.4) < 1e-9)
+    assert.ok(Math.abs(balance.granted - 0.0087) < 1e-9)
+    // Cached briefly: a second call without fresh returns the same snapshot.
+    services.deepseekAccount = { async getBalance() { return null } }
+    assert.equal((await manager.accountBalance()).remaining, balance.remaining)
+  })
+})

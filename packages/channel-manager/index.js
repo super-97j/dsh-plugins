@@ -123,7 +123,13 @@ export function apply(ctx, config = {}) {
             } catch {
               // names are only labels; provider ids work as a fallback
             }
-            result = { usage, plans, names, order }
+            let balance = null
+            try {
+              balance = await manager.accountBalance()
+            } catch {
+              balance = null
+            }
+            result = { usage, plans, names, order, balance }
             break
           }
           case 'savePlan':

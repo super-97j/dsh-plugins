@@ -73,6 +73,7 @@ window.__ModuleLoader__.load({
       planFooterCycle: '本周期 原价 {used} / {fee}',
       planFooterSummary: '本周期 原价 {used} / 月费 {fee}',
       planFooterAllowanceUnset: '额度 —',
+      deepseekAccountBalance: 'DeepSeek 账号余额',
       usageDetailTitle: '今日用量',
       usageCalls: '{n} 次调用',
       usageInput: '输入',
@@ -319,6 +320,7 @@ window.__ModuleLoader__.load({
       planFooterCycle: 'Cycle list {used} / {fee}',
       planFooterSummary: 'Cycle list {used} / fee {fee}',
       planFooterAllowanceUnset: 'allowance —',
+      deepseekAccountBalance: 'DeepSeek account balance',
       usageDetailTitle: 'Today’s usage',
       usageCalls: '{n} calls',
       usageInput: 'in',
@@ -3222,6 +3224,9 @@ window.__ModuleLoader__.load({
 .chm-today-amount { flex: none; font-size: 11px; line-height: 17px; font-weight: 600; color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; }
 .chm-today-summary { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 8px; margin-top: -2px; font-size: 10.5px; line-height: 15px; color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
 .chm-today-cycle { flex: 1 1 100%; min-width: 0; font-size: 10.5px; line-height: 15px; color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.chm-today-balance { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; padding-top: 5px; border-top: 1px solid var(--dsw-alias-border-l1); }
+.chm-today-balance-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 17px; color: var(--dsw-alias-label-secondary); }
+.chm-today-balance-value { flex: none; font-size: 11px; line-height: 17px; font-weight: 600; color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; }
 .chm-today-cost { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .chm-today-cost strong { font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-primary); }
 .chm-today-cost.is-rail strong { font-size: 10px; }
@@ -3375,20 +3380,39 @@ window.__ModuleLoader__.load({
       const summary = planFooterSummary(plans, usage, names, data.order)
       const money = value => formatUsageMoney(value, usage)
       const feeMoney = value => money(value).replace(/\.00$/, '')
+      const balance = (() => {
+        if (!data.balance) return null
+        const remaining = Number(data.balance.remaining)
+        if (!Number.isFinite(remaining)) return null
+        return { text: formatMoney(remaining, data.balance.currency === 'USD' ? 'USD' : 'CNY') }
+      })()
+      const balanceRow = balance && wide
+        ? h('div', {
+            className: 'chm-today-balance',
+            title: `${translate('deepseekAccountBalance')} ${balance.text}`,
+          },
+            h('span', { className: 'chm-today-balance-label' }, translate('deepseekAccountBalance')),
+            h('span', { className: 'chm-today-balance-value' }, balance.text),
+          )
+        : null
       if (summary.rows.length === 0) {
         let total = 0
         for (const entry of Object.values(usage.byProvider || {})) total += Number(entry.cost) || 0
-        if (!(total > 0)) return null
+        if (!(total > 0) && !balanceRow) return null
         const totalText = money(total)
         const title = `${translate('usageDetailTitle')} ${totalText}`
         if (!wide) {
+          if (!(total > 0)) return null
           return h('div', { className: 'chm-today-cost is-rail', title, 'aria-label': title }, h('strong', null, totalText))
         }
         return h('div', { className: 'chm-today-card', title },
-          h('div', { className: 'chm-today-head' },
-            h('span', { className: 'chm-today-title' }, translate('usageToday')),
-            h('span', { className: 'chm-today-total' }, totalText),
-          ),
+          total > 0
+            ? h('div', { className: 'chm-today-head' },
+                h('span', { className: 'chm-today-title' }, translate('usageToday')),
+                h('span', { className: 'chm-today-total' }, totalText),
+              )
+            : null,
+          balanceRow,
         )
       }
       const totalText = money(summary.today)
@@ -3438,6 +3462,7 @@ window.__ModuleLoader__.load({
             )
           }),
         ),
+        balanceRow,
       )
     }
 
