@@ -207,10 +207,16 @@ test('planAllowanceText formats the recorded monthly allowance and falls back to
     useState() {}, useEffect() {}, useMemo() {}, useCallback() {}, useRef() {},
   }
   const plugin = captured.factory(() => React)
-  assert.equal(plugin.planAllowanceText({ fee: 140, currency: 'CNY', allowance: 60, allowanceCurrency: 'USD' }), '$60')
+  assert.equal(plugin.planAllowanceText({ fee: 140, currency: 'CNY', allowance: 60, allowanceCurrency: 'USD' }), '¥402.23')
+  assert.equal(plugin.planAllowanceText({ fee: 140, currency: 'CNY', allowance: 60, allowanceCurrency: 'USD' }, 7), '¥420')
   assert.equal(plugin.planAllowanceText({ fee: 140, currency: 'CNY', allowance: 500 }), '¥500')
   assert.equal(plugin.planAllowanceText({ fee: 140, currency: 'CNY', allowance: null }), '')
   assert.equal(plugin.planAllowanceText(null), '')
+  // Quota money is always displayed in CNY, even when the source amount is USD.
+  const usd = plugin.formatMoney(56.68656, 'USD')
+  assert.ok(usd.startsWith('¥'), usd)
+  assert.ok(Math.abs(Number(usd.slice(1).replace(/,/g, '')) - 56.68656 * 6.7038) < 0.01, usd)
+  assert.equal(plugin.formatMoney(12.5, 'CNY'), '¥12.50')
 })
 
 test('planFooterSummary exposes current-cycle usage, payback and header totals for the sidebar card', async () => {

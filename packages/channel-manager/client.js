@@ -8,6 +8,8 @@ window.__ModuleLoader__.load({
     const NS = 'channelManager'
     const API = '/channel-manager/api'
     const PROTOCOLS = ['openai-completions', 'openai-responses', 'anthropic-messages', 'google-generative-ai']
+    /** Fixed USD→CNY display rate (same as the host usage summary). */
+    const USD_CNY = 6.7038
     let translate = (key, params) => {
       if (!params) return key
       return String(key).replace(/\{(\w+)\}/g, (match, name) => (name in params ? String(params[name]) : match))
@@ -32,7 +34,7 @@ window.__ModuleLoader__.load({
       moveUp: '上移',
       moveDown: '下移',
       usageToday: '今日',
-      usageTodayHint: '来自本机会话日志的今日用量。折算前 = 原价（DeepSeek 官方价，按官方峰谷时段计价）；折算后 = 原价 × 会员折扣（月费 ÷ 每月额度，如 Ollama Cloud Pro $20/月含 $60 额度 → 1/3 价）。没有会员数据的渠道只显示折算前。',
+      usageTodayHint: '来自本机会话日志的今日用量。折算前 = 原价（DeepSeek 官方价，按官方峰谷时段计价）；折算后 = 原价 × 会员折扣（月费 ÷ 每月额度，如 Ollama Cloud Pro 月费 ¥140、额度约 ¥402 → 约 1/3 价）。没有会员数据的渠道只显示折算前。',
       usageAfter: '折算后',
       usageBefore: '折算前',
       planSection: '会员套餐',
@@ -290,7 +292,7 @@ window.__ModuleLoader__.load({
       moveUp: 'Move up',
       moveDown: 'Move down',
       usageToday: 'Today',
-      usageTodayHint: 'Today’s usage, summed from the local Session logs. Before = list price (DeepSeek official rates, peak/off-peak aware); After = list price × membership discount (monthly fee ÷ monthly allowance; e.g. Ollama Cloud Pro $20/month incl. $60 → one third). Channels without membership data show the list price only.',
+      usageTodayHint: 'Today’s usage, summed from the local Session logs. Before = list price (DeepSeek official rates, peak/off-peak aware); After = list price × membership discount (monthly fee ÷ monthly allowance; e.g. Ollama Cloud Pro ¥140/month incl. ≈¥402 → about one third). Channels without membership data show the list price only.',
       usageAfter: 'After',
       usageBefore: 'Before',
       planSection: 'Membership plan',
@@ -715,16 +717,17 @@ window.__ModuleLoader__.load({
       return Number(value).toLocaleString(undefined, { maximumFractionDigits: digits })
     }
 
-    function formatMoney(amount, currency) {
-      const value = Number(amount)
-      if (!Number.isFinite(value)) return '—'
-      const symbol = currency === 'CNY' ? '¥' : currency === 'USD' ? '$' : ''
+    /** Display any money amount in CNY (USD is converted at the fixed display rate). */
+    function formatMoney(amount, currency, rate = USD_CNY) {
+      const raw = Number(amount)
+      if (!Number.isFinite(raw)) return '—'
+      const value = currency === 'USD' ? raw * (Number(rate) || USD_CNY) : raw
       const magnitude = Math.abs(value)
       // Keep cents for normal balances, but never round a small positive
       // balance down to 0.00; show up to 8 fractional digits when needed.
       const maxFraction = magnitude > 0 && magnitude < 0.01 ? 8 : magnitude < 1 ? 4 : 4
       const text = value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: maxFraction })
-      return symbol ? `${symbol}${text}` : `${text} ${currency || ''}`.trim()
+      return `¥${text}`
     }
 
     function formatPercent(value) {
@@ -2180,13 +2183,14 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** Text of a recorded plan's monthly allowance (e.g. "$60"), or '' when unset. */
-    function planAllowanceText(plan) {
+    /** Text of a recorded plan's monthly allowance in CNY (e.g. "¥402.23"), or '' when unset. */
+    function planAllowanceText(plan, rate = USD_CNY) {
       if (!plan || !(Number(plan.allowance) > 0)) return ''
       const allowanceCurrency = plan.allowanceCurrency === 'CNY' || plan.allowanceCurrency === 'USD'
         ? plan.allowanceCurrency
         : plan.currency
-      return `${allowanceCurrency === 'CNY' ? '¥' : '$'}${formatQuotaNumber(plan.allowance)}`
+      const cny = allowanceCurrency === 'USD' ? Number(plan.allowance) * (Number(rate) || USD_CNY) : Number(plan.allowance)
+      return `¥${formatQuotaNumber(cny, 2)}`
     }
 
     /**
@@ -2225,8 +2229,10 @@ window.__ModuleLoader__.load({
     function PlanLine({ plan, provider, usage, t }) {
 
       if (!plan) return null
-      const feeText = plan.currency === 'CNY' ? `¥${formatQuotaNumber(plan.fee)}` : `$${formatQuotaNumber(plan.fee)}`
-      const allowanceText = planAllowanceText(plan)
+      const rate = Number(usage?.rates?.CNY) || USD_CNY
+      const feeCny = plan.currency === 'CNY' ? Number(plan.fee) : Number(plan.fee) * rate
+      const feeText = `¥${formatQuotaNumber(feeCny, 2)}`
+      const allowanceText = planAllowanceText(plan, rate)
       const payback = planPayback(provider, plan, usage)
       const money = value => formatUsageMoney(value, usage)
       const statusOf = (done, diff) => (done
@@ -3479,7 +3485,7 @@ window.__ModuleLoader__.load({
             const payback = row.payback
             const plan = plans[row.provider] || {}
             const cycleText = translate('planFooterCycle', { used: money(payback.used), fee: feeMoney(payback.paid) })
-            const allowanceText = planAllowanceText(plan)
+            const allowanceText = planAllowanceText(plan, usage?.rates?.CNY)
             const detail = [
               translate('planCycleLine', {
                 from: payback.cycleFrom, next: payback.cycleNext,
@@ -3646,6 +3652,7 @@ window.__ModuleLoader__.load({
       planAllowanceText,
       formatCostCny,
       formatTokenCount,
+      formatMoney,
       monthsSince,
       apply(ctx) {
         const t = ctx.locale.bind(NS)
