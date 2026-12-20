@@ -250,7 +250,7 @@ export function createChannelManager(ctx, { store, config = {} } = {}) {
    */
   async function usageSummary({ fresh = false } = {}) {
     const now = Date.now()
-    if (!fresh && usageCache.value && now - usageCache.at < 15_000) return usageCache.value
+    if (!fresh && usageCache.value && now - usageCache.at < 10_000) return usageCache.value
     try {
       const day = dayKeyOf(now)
       const monthKey = day.slice(0, 7)
@@ -598,7 +598,7 @@ export function createChannelManager(ctx, { store, config = {} } = {}) {
    */
   async function accountBalance({ fresh = false } = {}) {
     const now = Date.now()
-    if (!fresh && accountBalanceCache.value && now - accountBalanceCache.at < 30_000) {
+    if (!fresh && accountBalanceCache.value && now - accountBalanceCache.at < 10_000) {
       return accountBalanceCache.value
     }
     let value = null
