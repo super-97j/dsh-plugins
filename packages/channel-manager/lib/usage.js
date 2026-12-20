@@ -271,3 +271,27 @@ export function computeMonthUsage({ monthKey, root = sessionsRoot() }) {
   }
   return finalize(totals)
 }
+
+/**
+ * Usage per provider between two local day keys, inclusive of `fromDay` and
+ * `toDay`. Used for "since the membership started" payback comparisons.
+ *
+ * @param {{ fromDay: string, toDay: string, root?: string }} options
+ */
+export function computeRangeUsage({ fromDay, toDay, root = sessionsRoot() }) {
+  const from = new Date(`${fromDay}T00:00:00`).getTime()
+  const to = new Date(`${toDay}T00:00:00`).getTime() + DAY_MS
+  if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return {}
+  const totals = {}
+  for (const { file, stat } of sessionFiles(root, from)) {
+    const days = readSessionFile(file, stat)
+    for (const [dayKey, part] of Object.entries(days)) {
+      const dayStart = new Date(`${dayKey}T00:00:00`).getTime()
+      if (!(dayStart >= from && dayStart < to)) continue
+      for (const [provider, row] of Object.entries(part)) {
+        addRow(totals[provider] ??= emptyTotals(), row)
+      }
+    }
+  }
+  return finalize(totals)
+}

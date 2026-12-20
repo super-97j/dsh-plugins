@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createChannelManager } from '../lib/service.js'
 import { createChannelStore } from '../lib/store.js'
+import { dayKeyOf } from '../lib/usage.js'
 
 function makeFixture(initialProviders = {}) {
   const entry = {
@@ -546,5 +547,30 @@ test('membership plans can be recorded per channel and cleared', async () => {
   }, {
     alpha: { displayName: 'Alpha', apiKeyEnv: 'ALPHA_KEY', models: [{ id: 'm1', name: 'Model One' }] },
     beta: { displayName: 'Beta', models: [{ id: 'm2', name: 'Model Two' }] },
+  })
+})
+
+
+test('a plan start date drives the since-start cumulative usage and is validated', async () => {
+  const now = Date.now()
+  const day = dayKeyOf(now)
+  const events = [
+    { type: 'request/header', time: now, data: { header: { config: { provider: 'alpha', model: 'deepseek-v4.1-flash' } } } },
+    { type: 'assistant/message', time: now, data: { usage: { inputTokens: 1000000, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 } } },
+  ]
+  await withSessionLog(events, async () => {
+    await withManager(async ({ manager }) => {
+      await manager.savePlan({ provider: 'alpha', tier: '包月', fee: 39, currency: 'CNY', startedAt: day })
+      const snapshot = await manager.state()
+      assert.equal(snapshot.plans.alpha.startedAt, day)
+      assert.equal(snapshot.usage.since.alpha.from, day)
+      assert.ok(Math.abs(snapshot.usage.since.alpha.cost - 0.15 * 6.7038) < 1e-6, String(snapshot.usage.since.alpha.cost))
+      await assert.rejects(
+        () => manager.savePlan({ provider: 'alpha', fee: 39, startedAt: '2026/12/01' }),
+        /开通日期格式/,
+      )
+    }, {
+      alpha: { displayName: 'Alpha', apiKeyEnv: 'ALPHA_KEY', models: [{ id: 'm1', name: 'Model One' }] },
+    })
   })
 })

@@ -64,6 +64,12 @@ window.__ModuleLoader__.load({
       planPaybackLeft: '还差 {left} 回本',
       planTodayLine: '今日原价 {list} → 会员折算 {member}',
       planTodayTitle: '今日套餐',
+      planSinceLine: '开通 {date} · 累计原价 {used} / 已付 {paid}（{months} 个月）',
+      planFieldStartedAt: '开通日期（选填）',
+      planSummaryTitle: '套餐合计',
+      planSummaryToday: '今日 {amount}',
+      planSummaryCumulative: '累计原价 {used} / 已付 {paid}',
+      planSummaryPayback: '已回本 {done}/{total}',
       usageDetailTitle: '今日用量',
       usageCalls: '{n} 次调用',
       usageInput: '输入',
@@ -301,6 +307,12 @@ window.__ModuleLoader__.load({
       planPaybackLeft: '{left} short of paying back',
       planTodayLine: 'Today list {list} → member {member}',
       planTodayTitle: 'Plans today',
+      planSinceLine: 'Since {date} · list price {used} / paid {paid} ({months} mo)',
+      planFieldStartedAt: 'Start date (optional)',
+      planSummaryTitle: 'Plans total',
+      planSummaryToday: 'today {amount}',
+      planSummaryCumulative: 'list price {used} / paid {paid}',
+      planSummaryPayback: 'paid back {done}/{total}',
       usageDetailTitle: 'Today’s usage',
       usageCalls: '{n} calls',
       usageInput: 'in',
@@ -1385,7 +1397,7 @@ window.__ModuleLoader__.load({
         channel.modelError ? h('div', { className: 'chm-card-note' }, h('p', { className: 'chm-inline-error' }, channel.modelError)) : null,
         channel.locked ? h('div', { className: 'chm-card-note' }, h('p', { className: 'chm-hint', style: { margin: 0 } }, t('lockedHint'))) : null,
         h(UsageLine, { usage, provider: channel.id, quota, plan, t }),
-        h(PlanLine, { plan, monthEntry: usage?.month?.byProvider?.[channel.id] || null, usage, t }),
+        h(PlanLine, { plan, provider: channel.id, usage, t }),
         plan ? null : h('div', { className: 'chm-plan chm-plan-empty' },
           h('button', {
             type: 'button', className: 'chm-btn chm-btn-sm chm-btn-quiet', style: { paddingInline: '4px' },
@@ -1938,6 +1950,7 @@ window.__ModuleLoader__.load({
       const [fee, setFee] = useState(plan ? String(plan.fee) : '')
       const [currency, setCurrency] = useState(plan?.currency === 'CNY' ? 'CNY' : 'USD')
       const [allowance, setAllowance] = useState(plan && plan.allowance ? String(plan.allowance) : '')
+      const [startedAt, setStartedAt] = useState(plan?.startedAt || '')
       const [allowanceCurrency, setAllowanceCurrency] = useState(
         plan?.allowanceCurrency === 'CNY' ? 'CNY'
           : plan?.allowanceCurrency === 'USD' ? 'USD'
@@ -2003,6 +2016,7 @@ window.__ModuleLoader__.load({
             currency,
             allowance: allowanceValue,
             allowanceCurrency,
+            startedAt: startedAt || null,
           })
           onDone(result, t('planSaved'))
         } catch (saveError) {
@@ -2090,6 +2104,11 @@ window.__ModuleLoader__.load({
                   onChange: event => setAllowanceCurrency(event.target.value),
                 }, ['USD', 'CNY'].map(item => h('option', { key: item, value: item }, item)))),
             ),
+            field(t('planFieldStartedAt'),
+              h('input', {
+                id: 'chm-plan-field-started', className: 'chm-input', type: 'date', value: startedAt,
+                disabled: Boolean(busy), onChange: event => setStartedAt(event.target.value),
+              })),
           ),
           h('div', { className: 'chm-modal-foot' },
             plan ? h('div', { className: 'chm-modal-delete' },
@@ -2107,11 +2126,40 @@ window.__ModuleLoader__.load({
       ))
     }
 
-    /** One-line membership plan summary + month-to-date payback status. */
-    function PlanLine({ plan, monthEntry, usage, t }) {
-      if (!plan) return null
+    /** Whole billing months started since `startedAt` (at least 1). */
+    function monthsSince(startedAt, dayKey) {
+      const m1 = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(startedAt || ''))
+      const m2 = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dayKey || ''))
+      if (!m1 || !m2) return 1
+      let months = (Number(m2[1]) - Number(m1[1])) * 12 + (Number(m2[2]) - Number(m1[2]))
+      if (Number(m2[3]) < Number(m1[3])) months -= 1
+      return Math.max(1, months)
+    }
+
+    /**
+     * Payback comparison for one membership plan.
+     * With a start date: list price accumulated since that date vs the fees
+     * paid so far (monthly fee × months started). Without one: this calendar
+     * month's list price vs one monthly fee.
+     */
+    function planPayback(provider, plan, usage) {
       const rate = Number(usage?.rates?.CNY) || 6.7038
       const feeCny = plan.currency === 'CNY' ? Number(plan.fee) : Number(plan.fee) * rate
+      const startedAt = typeof plan.startedAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(plan.startedAt) ? plan.startedAt : ''
+      if (startedAt) {
+        const months = monthsSince(startedAt, usage?.day)
+        const used = Number(usage?.since?.[provider]?.cost) || 0
+        const paid = feeCny * months
+        return { basis: 'since', from: startedAt, months, used, paid, done: used >= paid, diff: Math.abs(used - paid) }
+      }
+      const used = Number(usage?.month?.byProvider?.[provider]?.cost) || 0
+      return { basis: 'month', from: '', months: 1, used, paid: feeCny, done: used >= feeCny, diff: Math.abs(used - feeCny) }
+    }
+
+    /** One-line membership plan summary + payback status. */
+    function PlanLine({ plan, provider, usage, t }) {
+
+      if (!plan) return null
       const feeText = plan.currency === 'CNY' ? `¥${formatQuotaNumber(plan.fee)}` : `$${formatQuotaNumber(plan.fee)}`
       const allowanceCurrency = plan.allowanceCurrency === 'CNY' || plan.allowanceCurrency === 'USD'
         ? plan.allowanceCurrency
@@ -2119,10 +2167,16 @@ window.__ModuleLoader__.load({
       const allowanceText = plan.allowance
         ? `${allowanceCurrency === 'CNY' ? '¥' : '$'}${formatQuotaNumber(plan.allowance)}`
         : ''
-      const monthCost = Number(monthEntry?.cost) || 0
-      const payback = monthCost >= feeCny
-      const diff = Math.abs(monthCost - feeCny)
+      const payback = planPayback(provider, plan, usage)
       const money = value => formatUsageMoney(value, usage)
+      const detail = payback.basis === 'since'
+        ? t('planSinceLine', {
+            date: payback.from,
+            used: money(payback.used),
+            paid: money(payback.paid),
+            months: payback.months,
+          })
+        : t('planMonthLine', { cost: money(payback.used), fee: money(payback.paid) })
       return h('div', { className: 'chm-plan' },
         h('span', { className: 'chm-plan-badge' }, t('planBadge')),
         h('span', { className: 'chm-plan-text' },
@@ -2130,9 +2184,9 @@ window.__ModuleLoader__.load({
           plan.allowance ? t('planAllowanceSuffix', { amount: allowanceText }) : '',
         ),
         h('span', { className: 'chm-plan-payback' },
-          t('planMonthLine', { cost: money(monthCost), fee: money(feeCny) }),
+          detail,
           ' · ',
-          payback ? t('planPaybackDone', { over: money(diff) }) : t('planPaybackLeft', { left: money(diff) }),
+          payback.done ? t('planPaybackDone', { over: money(payback.diff) }) : t('planPaybackLeft', { left: money(payback.diff) }),
         ),
       )
     }
@@ -2384,6 +2438,23 @@ window.__ModuleLoader__.load({
         ? `${defaultChannel?.name || defaultSelection.provider} / ${defaultModel?.name || defaultSelection.model}${defaultSelection.reasoningEffort ? ` · ${defaultSelection.reasoningEffort}` : ''}`
         : t('none')
       const quotaMap = quotaSnapshot?.quotas || {}
+      const planSummary = (() => {
+        const planEntries = Object.entries(state.plans || {})
+        if (planEntries.length === 0 || !state.usage?.available) return null
+        let today = 0
+        let used = 0
+        let paid = 0
+        let done = 0
+        for (const [provider, plan] of planEntries) {
+          const member = memberPriceOf(state.usage.byProvider?.[provider], quotaMap[provider] || null, state.usage, plan)
+          if (member) today += member.amount
+          const payback = planPayback(provider, plan, state.usage)
+          used += payback.used
+          paid += payback.paid
+          if (payback.done) done += 1
+        }
+        return { today, used, paid, done, total: planEntries.length }
+      })()
       const selectedChannel = channels.find(channel => channel.id === selectedId)
         || defaultChannel
         || channels[0]
@@ -2534,6 +2605,15 @@ window.__ModuleLoader__.load({
             ),
           ),
           banners,
+          planSummary ? h('div', { className: 'chm-plan-summary' },
+            h('span', { className: 'chm-plan-summary-label' }, t('planSummaryTitle')),
+            h('span', { className: 'chm-plan-summary-item' }, t('planSummaryToday', { amount: formatUsageMoney(planSummary.today, state.usage) })),
+            h('span', { className: 'chm-plan-summary-item' }, t('planSummaryCumulative', {
+              used: formatUsageMoney(planSummary.used, state.usage),
+              paid: formatUsageMoney(planSummary.paid, state.usage),
+            })),
+            h('span', { className: 'chm-plan-summary-item' }, t('planSummaryPayback', { done: planSummary.done, total: planSummary.total })),
+          ) : null,
           channels.length === 0
             ? h('div', { className: 'chm-empty' },
                 h('strong', null, t('noChannels')),
@@ -3048,6 +3128,8 @@ window.__ModuleLoader__.load({
 .chm-plan-text { color: var(--dsw-alias-label-primary); }
 .chm-plan-payback { font-variant-numeric: tabular-nums; }
 .chm-plan-edit { margin-top: 10px; }
+.chm-plan-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 0 0 12px; padding: 9px 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+.chm-plan-summary-label { font-weight: 600; color: var(--dsw-alias-label-primary); }
 .chm-today-card { display: flex; flex-direction: column; gap: 5px; box-sizing: border-box; width: calc(100% - 16px); margin: 0 8px 8px; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); }
 .chm-today-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .chm-today-title { font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
@@ -3261,6 +3343,8 @@ window.__ModuleLoader__.load({
       /** Pure helpers exposed for tests; the renderer only uses inject/apply. */
       memberPriceOf,
       formatUsageMoney,
+      planPayback,
+      monthsSince,
       apply(ctx) {
         const t = ctx.locale.bind(NS)
         translate = t

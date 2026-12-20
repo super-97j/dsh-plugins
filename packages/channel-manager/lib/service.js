@@ -7,7 +7,7 @@ import {
   queryOllamaCloudQuota,
   queryOpenCodeGoQuota,
 } from './quotas.js'
-import { computeDayUsage, computeMonthUsage, dayKeyOf, USD_CNY } from './usage.js'
+import { computeDayUsage, computeMonthUsage, computeRangeUsage, dayKeyOf, USD_CNY } from './usage.js'
 import {
   ChannelError,
   buildNextProvider,
@@ -238,6 +238,29 @@ export function createChannelManager(ctx, { store, config = {} } = {}) {
       } catch {
         monthByProvider = {}
       }
+      // Cumulative list price since each plan's start date (for payback).
+      const since = {}
+      try {
+        const stored = store?.read ? await store.read() : null
+        const plans = isRecord(stored?.plans) ? stored.plans : {}
+        const ranges = new Map()
+        for (const [provider, plan] of Object.entries(plans)) {
+          const from = typeof plan?.startedAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(plan.startedAt)
+            ? plan.startedAt
+            : null
+          if (!from) continue
+          if (!ranges.has(from)) ranges.set(from, computeRangeUsage({ fromDay: from, toDay: day }))
+          const row = ranges.get(from)[provider]
+          since[provider] = {
+            from,
+            cost: Number(row?.cost) || 0,
+            calls: Number(row?.calls) || 0,
+            tokens: Number(row?.tokens) || 0,
+          }
+        }
+      } catch {
+        // Cumulative payback data is best-effort; the rest of the snapshot stands.
+      }
       const value = {
         available: true,
         day,
@@ -246,6 +269,7 @@ export function createChannelManager(ctx, { store, config = {} } = {}) {
         rates: { USD: 1, CNY: USD_CNY },
         byProvider,
         month: { key: monthKey, byProvider: monthByProvider },
+        since,
       }
       usageCache = { at: now, value }
       return value
@@ -593,9 +617,19 @@ export function createChannelManager(ctx, { store, config = {} } = {}) {
     const allowanceCurrency = input.allowanceCurrency === 'CNY' || input.allowanceCurrency === 'USD'
       ? input.allowanceCurrency
       : currency
+    let startedAt = null
+    if (typeof input.startedAt === 'string' && input.startedAt.trim()) {
+      const date = input.startedAt.trim()
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(`${date}T00:00:00Z`))) {
+        throw new ChannelError('开通日期格式应为 YYYY-MM-DD')
+      }
+      startedAt = date
+    }
     const plan = await store.setPlan(provider, {
-      tier, fee, currency, allowance, allowanceCurrency, updatedAt: Date.now(),
+      tier, fee, currency, allowance, allowanceCurrency, startedAt, updatedAt: Date.now(),
     })
+    // The cached usage snapshot embeds per-plan since-start totals.
+    usageCache = { at: 0, value: null }
     return { provider, plan }
   }
 
@@ -604,6 +638,7 @@ export function createChannelManager(ctx, { store, config = {} } = {}) {
     const provider = validateProviderId(input.provider)
     if (!store?.removePlan) throw new ChannelError('状态存储不可用', 503)
     await store.removePlan(provider)
+    usageCache = { at: 0, value: null }
     return { provider, plan: null }
   }
 

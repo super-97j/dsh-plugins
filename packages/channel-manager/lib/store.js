@@ -35,12 +35,18 @@ function normalizePlan(raw) {
   const allowanceCurrency = raw.allowanceCurrency === 'CNY' || raw.allowanceCurrency === 'USD'
     ? raw.allowanceCurrency
     : currency
+  let startedAt = null
+  if (typeof raw.startedAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.startedAt.trim())) {
+    const date = raw.startedAt.trim()
+    if (!Number.isNaN(Date.parse(`${date}T00:00:00Z`))) startedAt = date
+  }
   return {
     tier,
     fee,
     currency,
     allowance,
     allowanceCurrency: allowance === null ? null : allowanceCurrency,
+    startedAt,
     updatedAt: Number.isFinite(Number(raw.updatedAt)) ? Number(raw.updatedAt) : 0,
   }
 }
