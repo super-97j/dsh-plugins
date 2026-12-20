@@ -113,13 +113,17 @@ export function apply(ctx, config = {}) {
               plans = {}
             }
             const names = {}
+            const order = []
             try {
               const current = await manager.state({ freshUsage: false })
-              for (const channel of current.channels || []) names[channel.id] = channel.name
+              for (const channel of current.channels || []) {
+                names[channel.id] = channel.name
+                order.push(channel.id)
+              }
             } catch {
               // names are only labels; provider ids work as a fallback
             }
-            result = { usage, plans, names }
+            result = { usage, plans, names, order }
             break
           }
           case 'savePlan':

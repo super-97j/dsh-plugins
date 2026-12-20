@@ -2245,12 +2245,13 @@ window.__ModuleLoader__.load({
      * today member price plus the current billing-cycle (or calendar-month)
      * list price and payback, together with the card's header totals.
      */
-    function planFooterSummary(plans, usage, names = {}) {
+    function planFooterSummary(plans, usage, names = {}, order = []) {
       const rows = []
       let today = 0
       let used = 0
       let paid = 0
       let done = 0
+      const rank = new Map((Array.isArray(order) ? order : []).map((id, index) => [id, index]))
       const entries = Object.entries(plans || {})
       for (const [provider, plan] of entries) {
         const payback = planPayback(provider, plan, usage)
@@ -2262,6 +2263,13 @@ window.__ModuleLoader__.load({
         today += member.amount
         rows.push({ provider, name: names[provider] || provider, amount: member.amount, payback })
       }
+      // Follow the channel manager's own channel order; providers missing
+      // from it keep their original order at the end.
+      rows.sort((a, b) => {
+        const ra = rank.has(a.provider) ? rank.get(a.provider) : Number.MAX_SAFE_INTEGER
+        const rb = rank.has(b.provider) ? rank.get(b.provider) : Number.MAX_SAFE_INTEGER
+        return ra - rb
+      })
       return { rows, today, used, paid, done, total: entries.length }
     }
 
@@ -3364,7 +3372,7 @@ window.__ModuleLoader__.load({
       const usage = data.usage
       const plans = data.plans || {}
       const names = data.names || {}
-      const summary = planFooterSummary(plans, usage, names)
+      const summary = planFooterSummary(plans, usage, names, data.order)
       const money = value => formatUsageMoney(value, usage)
       const feeMoney = value => money(value).replace(/\.00$/, '')
       if (summary.rows.length === 0) {

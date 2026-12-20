@@ -277,4 +277,14 @@ test('planFooterSummary exposes current-cycle usage, payback and header totals f
   const empty = plugin.planFooterSummary({}, usage)
   assert.equal(empty.rows.length, 0)
   assert.equal(empty.total, 0)
+
+  // Rows follow the channel manager's channel order; providers not listed
+  // there keep their original order after the ranked ones.
+  const ordered = plugin.planFooterSummary(plans, usage, { alpha: 'Alpha', beta: 'Beta', delta: 'Delta' }, ['delta', 'beta'])
+  assert.deepEqual(ordered.rows.map(row => row.provider), ['delta', 'beta', 'alpha', 'gamma'])
+  const fullOrder = plugin.planFooterSummary(plans, usage, {}, ['gamma', 'alpha', 'delta', 'beta'])
+  assert.deepEqual(fullOrder.rows.map(row => row.provider), ['gamma', 'alpha', 'delta', 'beta'])
+  // The totals do not depend on the display order.
+  assert.equal(fullOrder.used, summary.used)
+  assert.equal(fullOrder.today, summary.today)
 })
