@@ -37,7 +37,7 @@ window.__ModuleLoader__.load({
       usageBefore: '折算前',
       planSection: '会员套餐',
       planBadge: '会员',
-      planNone: '还没有记录会员套餐。填一下档次、月费和额度，就能看到按原价用 API 要花多少钱、会员折算多少钱、本月回本没有。',
+      planNone: '还没有记录会员套餐。填一下档次、月费和额度，就能看到按原价用 API 要花多少钱、会员折算多少钱、本周期回本没有。',
       planAdd: '记录会员套餐',
       planEdit: '编辑会员套餐',
       planDialogTitle: '会员套餐',
@@ -49,7 +49,7 @@ window.__ModuleLoader__.load({
       planFieldAllowance: '每月额度（选填）',
       planFieldAllowancePlaceholder: '如 60',
       planFieldAllowanceCurrency: '额度币种',
-      planHint: '折算后的会员价 = 原价 × 月费 ÷ 每月额度；没填额度就按月费 ÷ 当月天数。回本 = 本月 API 原价累计 ÷ 月费。',
+      planHint: '折算后的会员价 = 原价 × 月费 ÷ 每月额度；没填额度就按月费 ÷ 当月天数。回本 = 本周期 API 原价 ÷ 月费。',
       planSave: '保存套餐',
       planSaved: '已保存会员套餐',
       planCleared: '已清除会员套餐',
@@ -59,7 +59,6 @@ window.__ModuleLoader__.load({
       planInvalidAllowance: '每月额度必须是正数',
       planLine: '会员 {tier} · {fee}/月',
       planAllowanceSuffix: ' · 额度 {amount}',
-      planMonthLine: '本月原价 {cost} · 月费 {fee}',
       planPaybackDone: '已回本（多省 {over}）',
       planPaybackLeft: '还差 {left} 回本',
       planTodayLine: '今日原价 {list} → 会员折算 {member}',
@@ -72,10 +71,8 @@ window.__ModuleLoader__.load({
       planSummaryCumulative: '本周期原价 {used} / 月费 {paid}',
       planSummaryPayback: '已回本 {done}/{total}',
       planFooterCycle: '本周期 原价 {used} / {fee}',
-      planFooterMonth: '本月 原价 {used} / {fee}',
-      planFooterDone: '已回本 +{over}',
-      planFooterLeft: '还差 {left}',
       planFooterSummary: '本周期 原价 {used} / 月费 {fee}',
+      planFooterAllowanceUnset: '额度 —',
       usageDetailTitle: '今日用量',
       usageCalls: '{n} 次调用',
       usageInput: '输入',
@@ -286,7 +283,7 @@ window.__ModuleLoader__.load({
       usageBefore: 'Before',
       planSection: 'Membership plan',
       planBadge: 'Plan',
-      planNone: 'No membership plan recorded yet. Fill in the tier, monthly fee and allowance to see the API list price, the member-discounted price, and whether the plan has paid for itself this month.',
+      planNone: 'No membership plan recorded yet. Fill in the tier, monthly fee and allowance to see the API list price, the member-discounted price, and whether the plan has paid for itself this cycle.',
       planAdd: 'Record membership plan',
       planEdit: 'Edit membership plan',
       planDialogTitle: 'Membership plan',
@@ -298,7 +295,7 @@ window.__ModuleLoader__.load({
       planFieldAllowance: 'Monthly allowance (optional)',
       planFieldAllowancePlaceholder: 'e.g. 60',
       planFieldAllowanceCurrency: 'Allowance currency',
-      planHint: 'Member price = list price × monthly fee ÷ monthly allowance; without an allowance the fee is spread over the days of the month. Payback = month-to-date list price ÷ monthly fee.',
+      planHint: 'Member price = list price × monthly fee ÷ monthly allowance; without an allowance the fee is spread over the days of the month. Payback = cycle list price ÷ monthly fee.',
       planSave: 'Save plan',
       planSaved: 'Membership plan saved',
       planCleared: 'Membership plan cleared',
@@ -308,7 +305,6 @@ window.__ModuleLoader__.load({
       planInvalidAllowance: 'Monthly allowance must be a positive number',
       planLine: '{tier} plan · {fee}/mo',
       planAllowanceSuffix: ' · {amount} allowance',
-      planMonthLine: 'Month list price {cost} · fee {fee}',
       planPaybackDone: 'Paid back (+{over})',
       planPaybackLeft: '{left} short of paying back',
       planTodayLine: 'Today list {list} → member {member}',
@@ -321,10 +317,8 @@ window.__ModuleLoader__.load({
       planSummaryCumulative: 'cycle list {used} / fee {paid}',
       planSummaryPayback: 'paid back {done}/{total}',
       planFooterCycle: 'Cycle list {used} / {fee}',
-      planFooterMonth: 'Month list {used} / {fee}',
-      planFooterDone: 'Paid back +{over}',
-      planFooterLeft: '{left} short',
       planFooterSummary: 'Cycle list {used} / fee {fee}',
+      planFooterAllowanceUnset: 'allowance —',
       usageDetailTitle: 'Today’s usage',
       usageCalls: '{n} calls',
       usageInput: 'in',
@@ -2148,11 +2142,34 @@ window.__ModuleLoader__.load({
       return Math.max(1, months)
     }
 
+    /** Calendar-month bounds (1st → next 1st) for a YYYY-MM-DD day key. */
+    function monthBoundsOf(dayKey) {
+      const m = /^(\d{4})-(\d{2})-\d{2}$/.exec(String(dayKey || ''))
+      if (!m) return { from: '', next: '' }
+      const year = Number(m[1])
+      const month = Number(m[2])
+      const nextYear = month === 12 ? year + 1 : year
+      const nextMonth = month === 12 ? 1 : month + 1
+      return {
+        from: `${year}-${String(month).padStart(2, '0')}-01`,
+        next: `${nextYear}-${String(nextMonth).padStart(2, '0')}-01`,
+      }
+    }
+
+    /** Text of a recorded plan's monthly allowance (e.g. "$60"), or '' when unset. */
+    function planAllowanceText(plan) {
+      if (!plan || !(Number(plan.allowance) > 0)) return ''
+      const allowanceCurrency = plan.allowanceCurrency === 'CNY' || plan.allowanceCurrency === 'USD'
+        ? plan.allowanceCurrency
+        : plan.currency
+      return `${allowanceCurrency === 'CNY' ? '¥' : '$'}${formatQuotaNumber(plan.allowance)}`
+    }
+
     /**
      * Payback comparison for one membership plan.
      * With a start date: list price accumulated since that date vs the fees
-     * paid so far (monthly fee × months started). Without one: this calendar
-     * month's list price vs one monthly fee.
+     * paid so far (monthly fee × months started). Without one: the current
+     * calendar-month cycle's list price vs one monthly fee.
      */
     function planPayback(provider, plan, usage) {
       const rate = Number(usage?.rates?.CNY) || 6.7038
@@ -2172,7 +2189,12 @@ window.__ModuleLoader__.load({
         }
       }
       const used = Number(usage?.month?.byProvider?.[provider]?.cost) || 0
-      return { basis: 'month', from: '', months: 1, used, paid: feeCny, done: used >= feeCny, diff: Math.abs(used - feeCny) }
+      const bounds = monthBoundsOf(usage?.day)
+      return {
+        basis: 'month', from: '', months: 1,
+        cycleFrom: bounds.from, cycleNext: bounds.next,
+        used, paid: feeCny, done: used >= feeCny, diff: Math.abs(used - feeCny),
+      }
     }
 
     /** One-line membership plan summary + payback status. */
@@ -2180,12 +2202,7 @@ window.__ModuleLoader__.load({
 
       if (!plan) return null
       const feeText = plan.currency === 'CNY' ? `¥${formatQuotaNumber(plan.fee)}` : `$${formatQuotaNumber(plan.fee)}`
-      const allowanceCurrency = plan.allowanceCurrency === 'CNY' || plan.allowanceCurrency === 'USD'
-        ? plan.allowanceCurrency
-        : plan.currency
-      const allowanceText = plan.allowance
-        ? `${allowanceCurrency === 'CNY' ? '¥' : '$'}${formatQuotaNumber(plan.allowance)}`
-        : ''
+      const allowanceText = planAllowanceText(plan)
       const payback = planPayback(provider, plan, usage)
       const money = value => formatUsageMoney(value, usage)
       const statusOf = (done, diff) => (done
@@ -2195,7 +2212,7 @@ window.__ModuleLoader__.load({
         h('span', { className: 'chm-plan-badge' }, t('planBadge')),
         h('span', { className: 'chm-plan-text' },
           t('planLine', { tier: plan.tier || '—', fee: feeText }),
-          plan.allowance ? t('planAllowanceSuffix', { amount: allowanceText }) : '',
+          allowanceText ? t('planAllowanceSuffix', { amount: allowanceText }) : '',
         ),
         payback.basis === 'since'
           ? h(React.Fragment, null,
@@ -2214,7 +2231,10 @@ window.__ModuleLoader__.load({
               ),
             )
           : h('span', { className: 'chm-plan-payback' },
-              t('planMonthLine', { cost: money(payback.used), fee: money(payback.paid) }),
+              t('planCycleLine', {
+                from: payback.cycleFrom, next: payback.cycleNext,
+                used: money(payback.used), paid: money(payback.paid),
+              }),
               ' · ', statusOf(payback.done, payback.diff),
             ),
       )
@@ -3193,10 +3213,7 @@ window.__ModuleLoader__.load({
 .chm-today-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 17px; color: var(--dsw-alias-label-secondary); }
 .chm-today-amount { flex: none; font-size: 11px; line-height: 17px; font-weight: 600; color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; }
 .chm-today-summary { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 8px; margin-top: -2px; font-size: 10.5px; line-height: 15px; color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
-.chm-today-summary-status { color: var(--dsw-alias-label-secondary); white-space: nowrap; }
 .chm-today-cycle { flex: 1 1 100%; min-width: 0; font-size: 10.5px; line-height: 15px; color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.chm-today-status { color: var(--dsw-alias-label-secondary); }
-.chm-today-status.is-done { color: var(--dsw-alias-state-success-primary); }
 .chm-today-cost { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .chm-today-cost strong { font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-primary); }
 .chm-today-cost.is-rail strong { font-size: 10px; }
@@ -3373,12 +3390,6 @@ window.__ModuleLoader__.load({
           h('strong', null, totalText),
         )
       }
-      const statusOf = (done, diff) => (done
-        ? translate('planPaybackDone', { over: money(diff) })
-        : translate('planPaybackLeft', { left: money(diff) }))
-      const footerStatus = (done, diff) => (done
-        ? translate('planFooterDone', { over: money(diff) })
-        : translate('planFooterLeft', { left: money(diff) }))
       return h('div', { className: 'chm-today-card' },
         h('div', { className: 'chm-today-head' },
           h('span', { className: 'chm-today-title' }, translate('planTodayTitle')),
@@ -3388,34 +3399,33 @@ window.__ModuleLoader__.load({
           h('span', null, translate('planFooterSummary', {
             used: money(summary.used), fee: feeMoney(summary.paid),
           })),
-          h('span', { className: 'chm-today-summary-status' },
-            translate('planSummaryPayback', { done: summary.done, total: summary.total })),
         ),
         h('div', { className: 'chm-today-rows' },
           summary.rows.map(row => {
             const payback = row.payback
-            const cycleText = payback.basis === 'since'
-              ? translate('planFooterCycle', { used: money(payback.used), fee: feeMoney(payback.paid) })
-              : translate('planFooterMonth', { used: money(payback.used), fee: feeMoney(payback.paid) })
-            const detail = payback.basis === 'since'
-              ? [
-                  translate('planCycleLine', {
-                    from: payback.cycleFrom, next: payback.cycleNext,
-                    used: money(payback.used), paid: money(payback.paid),
-                  }) + ' · ' + statusOf(payback.done, payback.diff),
-                  translate('planCumulativeLine', {
-                    used: money(payback.cumulative), paid: money(payback.paidAll), months: payback.months,
-                  }) + ' · ' + statusOf(payback.allDone, payback.allDiff),
-                ]
-              : [translate('planMonthLine', { cost: money(payback.used), fee: money(payback.paid) }) + ' · ' + statusOf(payback.done, payback.diff)]
+            const plan = plans[row.provider] || {}
+            const cycleText = translate('planFooterCycle', { used: money(payback.used), fee: feeMoney(payback.paid) })
+            const allowanceText = planAllowanceText(plan)
+            const detail = [
+              translate('planCycleLine', {
+                from: payback.cycleFrom, next: payback.cycleNext,
+                used: money(payback.used), paid: money(payback.paid),
+              }),
+            ]
+            if (payback.basis === 'since') {
+              detail.push(translate('planCumulativeLine', {
+                used: money(payback.cumulative), paid: money(payback.paidAll), months: payback.months,
+              }))
+            }
             const title = [row.name, translate('planSummaryToday', { amount: money(row.amount) }), ...detail].join('\n')
             return h('div', { key: row.provider, className: 'chm-today-row', title },
               h('span', { className: 'chm-today-name' }, row.name),
               h('span', { className: 'chm-today-amount' }, money(row.amount)),
               h('span', { className: 'chm-today-cycle' },
                 cycleText,
-                ' · ',
-                h('span', { className: payback.done ? 'chm-today-status is-done' : 'chm-today-status' }, footerStatus(payback.done, payback.diff)),
+                allowanceText
+                  ? translate('planAllowanceSuffix', { amount: allowanceText })
+                  : ` · ${translate('planFooterAllowanceUnset')}`,
               ),
             )
           }),
@@ -3433,6 +3443,7 @@ window.__ModuleLoader__.load({
       formatUsageMoney,
       planPayback,
       planFooterSummary,
+      planAllowanceText,
       monthsSince,
       apply(ctx) {
         const t = ctx.locale.bind(NS)

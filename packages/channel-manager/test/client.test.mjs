@@ -192,6 +192,23 @@ test('planPayback compares the current cycle list price against one monthly fee,
   assert.equal(pb3.used, 10)
   assert.equal(pb3.paid, 140)
   assert.equal(pb3.done, false)
+  assert.equal(pb3.cycleFrom, '2026-12-01')
+  assert.equal(pb3.cycleNext, '2027-01-01')
+})
+
+test('planAllowanceText formats the recorded monthly allowance and falls back to the fee currency', async () => {
+  let captured
+  globalThis.window = { __ModuleLoader__: { load(entry) { captured = entry } } }
+  await import('../client.js?test=' + Date.now())
+  const React = {
+    createElement() {}, Fragment: Symbol('Fragment'),
+    useState() {}, useEffect() {}, useMemo() {}, useCallback() {}, useRef() {},
+  }
+  const plugin = captured.factory(() => React)
+  assert.equal(plugin.planAllowanceText({ fee: 140, currency: 'CNY', allowance: 60, allowanceCurrency: 'USD' }), '$60')
+  assert.equal(plugin.planAllowanceText({ fee: 140, currency: 'CNY', allowance: 500 }), '¥500')
+  assert.equal(plugin.planAllowanceText({ fee: 140, currency: 'CNY', allowance: null }), '')
+  assert.equal(plugin.planAllowanceText(null), '')
 })
 
 test('planFooterSummary exposes current-cycle usage, payback and header totals for the sidebar card', async () => {
