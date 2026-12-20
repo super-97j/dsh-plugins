@@ -63,6 +63,7 @@ window.__ModuleLoader__.load({
       planPaybackDone: '已回本（多省 {over}）',
       planPaybackLeft: '还差 {left} 回本',
       planTodayLine: '今日原价 {list} → 会员折算 {member}',
+      planTodayTitle: '今日套餐',
       usageDetailTitle: '今日用量',
       usageCalls: '{n} 次调用',
       usageInput: '输入',
@@ -299,6 +300,7 @@ window.__ModuleLoader__.load({
       planPaybackDone: 'Paid back (+{over})',
       planPaybackLeft: '{left} short of paying back',
       planTodayLine: 'Today list {list} → member {member}',
+      planTodayTitle: 'Plans today',
       usageDetailTitle: 'Today’s usage',
       usageCalls: '{n} calls',
       usageInput: 'in',
@@ -3046,15 +3048,17 @@ window.__ModuleLoader__.load({
 .chm-plan-text { color: var(--dsw-alias-label-primary); }
 .chm-plan-payback { font-variant-numeric: tabular-nums; }
 .chm-plan-edit { margin-top: 10px; }
+.chm-today-card { display: flex; flex-direction: column; gap: 5px; box-sizing: border-box; width: calc(100% - 16px); margin: 0 8px 8px; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); }
+.chm-today-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.chm-today-title { font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
+.chm-today-total { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chm-today-rows { display: flex; flex-direction: column; gap: 2px; padding-top: 5px; border-top: 1px solid var(--dsw-alias-border-l1); }
+.chm-today-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
+.chm-today-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 17px; color: var(--dsw-alias-label-secondary); }
+.chm-today-amount { flex: none; font-size: 11px; line-height: 17px; font-weight: 600; color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; }
 .chm-today-cost { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.chm-today-cost small { font-size: 10px; color: var(--dsw-alias-label-secondary); }
 .chm-today-cost strong { font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-primary); }
 .chm-today-cost.is-rail strong { font-size: 10px; }
-.chm-today-cost { flex-wrap: wrap; }
-.chm-today-plan { display: inline-flex; align-items: baseline; gap: 3px; white-space: nowrap; }
-.chm-today-plan small { font-size: 10px; color: var(--dsw-alias-label-secondary); }
-.chm-today-plan strong { font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-primary); }
-.chm-today-cost.is-rail .chm-today-plan small { display: none; }
 .chm-usage-title { font-weight: 600; color: var(--dsw-alias-label-primary); white-space: nowrap; }
 .chm-usage-main strong { color: var(--dsw-alias-label-primary); font-weight: 600; font-variant-numeric: tabular-nums; }
 .chm-usage-tag { font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary); }
@@ -3204,8 +3208,7 @@ window.__ModuleLoader__.load({
       const names = data.names || {}
       const rows = []
       for (const [provider, plan] of Object.entries(plans)) {
-        const entry = usage.byProvider?.[provider]
-        const member = memberPriceOf(entry, null, usage, plan)
+        const member = memberPriceOf(usage.byProvider?.[provider], null, usage, plan)
         if (!member) continue
         rows.push({ provider, name: names[provider] || provider, amount: member.amount })
       }
@@ -3215,20 +3218,38 @@ window.__ModuleLoader__.load({
         if (!(total > 0)) return null
         const money = formatUsageMoney(total, usage)
         const title = `${translate('usageDetailTitle')} ${money}`
-        return h('span', { className: `chm-today-cost${wide ? '' : ' is-rail'}`, title, 'aria-label': title },
-          wide ? h('small', null, translate('usageToday')) : null,
-          h('strong', null, money),
+        if (!wide) {
+          return h('div', { className: 'chm-today-cost is-rail', title, 'aria-label': title }, h('strong', null, money))
+        }
+        return h('div', { className: 'chm-today-card', title },
+          h('div', { className: 'chm-today-head' },
+            h('span', { className: 'chm-today-title' }, translate('usageToday')),
+            h('span', { className: 'chm-today-total' }, money),
+          ),
         )
       }
-      return h('span', { className: `chm-today-cost${wide ? '' : ' is-rail'}` },
-        rows.map(row => {
-          const money = formatUsageMoney(row.amount, usage)
-          const title = `${row.name} · ${translate('usageToday')} ${money}`
-          return h('span', { key: row.provider, className: 'chm-today-plan', title, 'aria-label': title },
-            h('small', null, row.name),
-            h('strong', null, money),
-          )
-        }),
+      const total = rows.reduce((sum, row) => sum + row.amount, 0)
+      const totalText = formatUsageMoney(total, usage)
+      if (!wide) {
+        const title = `${translate('planTodayTitle')} ${totalText}`
+        return h('div', { className: 'chm-today-cost is-rail', title, 'aria-label': title },
+          h('strong', null, totalText),
+        )
+      }
+      return h('div', { className: 'chm-today-card' },
+        h('div', { className: 'chm-today-head' },
+          h('span', { className: 'chm-today-title' }, translate('planTodayTitle')),
+          h('span', { className: 'chm-today-total' }, totalText),
+        ),
+        h('div', { className: 'chm-today-rows' },
+          rows.map(row => {
+            const money = formatUsageMoney(row.amount, usage)
+            return h('div', { key: row.provider, className: 'chm-today-row', title: `${row.name} · ${money}` },
+              h('span', { className: 'chm-today-name' }, row.name),
+              h('span', { className: 'chm-today-amount' }, money),
+            )
+          }),
+        ),
       )
     }
 
