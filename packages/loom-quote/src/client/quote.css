@@ -29,13 +29,19 @@
   font-size: var(--dsh-content-font-size, 14px);
   line-height: calc(22px + var(--dsh-content-font-delta, 0px));
   text-align: left;
-  transition: box-shadow .16s ease;
+  contain: layout paint;
 }
 .loom-quote-quote-float *, .loom-quote-quote-float *::before, .loom-quote-quote-float *::after { box-sizing: border-box; }
 .loom-quote-quote-float.is-collapsed {
   width: auto; max-height: none; flex-direction: row; align-items: center;
   padding: 3px; border-radius: 999px; background: var(--qf-surface);
 }
+.loom-quote-quote-float-pill-wrap { display: flex; align-items: center; }
+.loom-quote-quote-float-panel {
+  display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden;
+}
+.loom-quote-quote-float.is-collapsed > .loom-quote-quote-float-panel { display: none; }
+.loom-quote-quote-float:not(.is-collapsed) > .loom-quote-quote-float-pill-wrap { display: none; }
 .loom-quote-quote-float.is-flash { box-shadow: 0 0 0 3px var(--qf-tint), var(--qf-shadow); }
 .loom-quote-quote-float[data-dragging] { user-select: none; box-shadow: var(--dsw-elevation-prominent, var(--qf-shadow)); }
 .loom-quote-quote-float-drag { touch-action: none; user-select: none; cursor: grab; }

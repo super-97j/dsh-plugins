@@ -121,7 +121,8 @@ export function QuoteFloat({reflection}:{reflection:{use:()=>ReflectionRequest|u
     try{
       const data=await api<{quotes:Quote[]}>('quote.list')
       if(generation.current!==version)return
-      setItems(data.quotes);setOffline(false);setError('')
+      setItems(current=>current&&JSON.stringify(current)===JSON.stringify(data.quotes)?current:data.quotes)
+      setOffline(false);setError('')
     }catch{
       if(generation.current===version)setOffline(true)
     }
@@ -375,7 +376,7 @@ export function QuoteFloat({reflection}:{reflection:{use:()=>ReflectionRequest|u
   return <><div ref={panelRef} className={'loom-quote-quote-float'+(collapsed?' is-collapsed':'')+(flash?' is-flash':'')}
     style={{left:x,top:y}} data-loom-quote="quotes-float" data-collapsed={collapsed||undefined}
     data-dragging={dragging||undefined} role="region" aria-label="我的摘句">
-    {collapsed?<>
+    <div className="loom-quote-quote-float-pill-wrap">
       <span className="loom-quote-quote-float-drag loom-quote-quote-float-handle" title="拖动位置" aria-hidden="true"
         onPointerDown={beginDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}>
         <GripVertical size={14}/>
@@ -384,7 +385,8 @@ export function QuoteFloat({reflection}:{reflection:{use:()=>ReflectionRequest|u
         title="展开摘句" aria-expanded={false} onClick={()=>setCollapsed(false)}>
         <QuoteIcon size={14} aria-hidden/><span>摘句</span><span className="loom-quote-quote-float-count">{items?.length??0}</span>
       </button>
-    </>:<>
+    </div>
+    <div className="loom-quote-quote-float-panel">
       <header className="loom-quote-quote-float-head loom-quote-quote-float-drag"
         onPointerDown={event=>{if((event.target as HTMLElement).closest('button'))return;beginDrag(event)}}
         onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}>
@@ -513,7 +515,7 @@ export function QuoteFloat({reflection}:{reflection:{use:()=>ReflectionRequest|u
               })}</div>}
           </>}
       </div>
-    </>}
+    </div>
   </div>
   {request&&<ReflectionEditor request={request} close={()=>reflection.set(undefined)}/>}
   {preview&&previewItem&&createPortal(
