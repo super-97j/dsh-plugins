@@ -247,7 +247,7 @@ test('planFooterSummary exposes current-cycle usage, payback and header totals f
 
   const alpha = summary.rows.find(row => row.provider === 'alpha')
   assert.equal(alpha.name, 'Alpha')
-  assert.ok(Math.abs(alpha.amount - 140 / 31) < 1e-9)
+  assert.equal(alpha.amount, 30)
   assert.equal(alpha.payback.basis, 'since')
   assert.equal(alpha.payback.used, 120)
   assert.equal(alpha.payback.paid, 140)
@@ -257,6 +257,7 @@ test('planFooterSummary exposes current-cycle usage, payback and header totals f
 
   // No start date → calendar-month list price vs one monthly fee.
   const beta = summary.rows.find(row => row.provider === 'beta')
+  assert.equal(beta.amount, 5)
   assert.equal(beta.payback.basis, 'month')
   assert.equal(beta.payback.used, 4)
   assert.equal(beta.payback.paid, 31)
@@ -267,10 +268,11 @@ test('planFooterSummary exposes current-cycle usage, payback and header totals f
   assert.equal(gamma.name, 'gamma')
 
   const delta = summary.rows.find(row => row.provider === 'delta')
+  assert.equal(delta.amount, 0)
   assert.equal(delta.payback.done, true)
   assert.equal(delta.payback.diff, 83.71 - 39)
 
-  assert.ok(Math.abs(summary.today - (140 / 31 + 31 / 31 + 70 / 31 + 39 / 31)) < 1e-9)
+  assert.equal(summary.today, 35)
   assert.ok(Math.abs(summary.used - (120 + 4 + 1 + 83.71)) < 1e-9)
   assert.ok(Math.abs(summary.paid - (140 + 31 + 70 + 39)) < 1e-9)
   assert.equal(summary.done, 1)

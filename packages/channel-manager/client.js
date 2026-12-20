@@ -62,7 +62,7 @@ window.__ModuleLoader__.load({
       planPaybackDone: '已回本（多省 {over}）',
       planPaybackLeft: '还差 {left} 回本',
       planTodayLine: '今日原价 {list} → 会员折算 {member}',
-      planTodayTitle: '今日套餐',
+      planTodayTitle: '今日原价',
       planCycleLine: '本周期 {from} → {next} · 原价 {used} / 月费 {paid}',
       planCumulativeLine: '累计 原价 {used} / 已付 {paid}（{months} 个月）',
       planFieldStartedAt: '开通日期（选填）',
@@ -320,7 +320,7 @@ window.__ModuleLoader__.load({
       planPaybackDone: 'Paid back (+{over})',
       planPaybackLeft: '{left} short of paying back',
       planTodayLine: 'Today list {list} → member {member}',
-      planTodayTitle: 'Plans today',
+      planTodayTitle: 'List price today',
       planCycleLine: 'This cycle {from} → {next} · list {used} / fee {paid}',
       planCumulativeLine: 'Total list {used} / paid {paid} ({months} mo)',
       planFieldStartedAt: 'Start date (optional)',
@@ -2266,7 +2266,7 @@ window.__ModuleLoader__.load({
 
     /**
      * Data behind the sidebar footer card: for every recorded plan its
-     * today member price plus the current billing-cycle (or calendar-month)
+     * today's list price plus the current billing-cycle (or calendar-month)
      * list price and payback, together with the card's header totals.
      */
     function planFooterSummary(plans, usage, names = {}, order = []) {
@@ -2282,10 +2282,9 @@ window.__ModuleLoader__.load({
         used += payback.used
         paid += payback.paid
         if (payback.done) done += 1
-        const member = memberPriceOf(usage?.byProvider?.[provider], null, usage, plan)
-        if (!member) continue
-        today += member.amount
-        rows.push({ provider, name: names[provider] || provider, amount: member.amount, payback })
+        const amount = Number(usage?.byProvider?.[provider]?.cost) || 0
+        today += amount
+        rows.push({ provider, name: names[provider] || provider, amount, payback })
       }
       // Follow the channel manager's own channel order; providers missing
       // from it keep their original order at the end.
