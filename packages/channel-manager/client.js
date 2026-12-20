@@ -3419,7 +3419,7 @@ window.__ModuleLoader__.load({
           api('usage', {}).then(value => { if (alive) setData(value) }).catch(() => {})
         }
         load()
-        const timer = setInterval(load, 60_000)
+        const timer = setInterval(load, 15_000)
         return () => { alive = false; clearInterval(timer) }
       }, [])
       if (!data || !data.usage || data.usage.available !== true) return null
