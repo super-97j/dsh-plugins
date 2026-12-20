@@ -1370,6 +1370,12 @@ window.__ModuleLoader__.load({
         channel.locked ? h('div', { className: 'chm-card-note' }, h('p', { className: 'chm-hint', style: { margin: 0 } }, t('lockedHint'))) : null,
         h(UsageLine, { usage, provider: channel.id, quota, plan, t }),
         h(PlanLine, { plan, monthEntry: usage?.month?.byProvider?.[channel.id] || null, usage, t }),
+        plan ? null : h('div', { className: 'chm-plan chm-plan-empty' },
+          h('button', {
+            type: 'button', className: 'chm-btn chm-btn-sm chm-btn-quiet', style: { paddingInline: '4px' },
+            onClick: () => onOpenPlan?.(channel),
+          }, h(Icon, { name: 'edit', size: 12 }), t('planAdd')),
+        ),
         h(QuotaStrip, {
           channel,
           quota,
