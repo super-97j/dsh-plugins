@@ -1,8 +1,10 @@
 import { createChannelManager } from './lib/service.js'
 import { createChannelStore, resolveDataDir } from './lib/store.js'
 import { ChannelError, errorMessage, isRecord, redactSecrets, truncate } from './lib/util.js'
+import { computeSessionUsages } from './lib/usage.js'
+import { sessionCostProjection } from './lib/session-cost.js'
 
-export const inject = ['webServer', 'tools']
+export const inject = ['webServer', 'tools', 'sessionProjections']
 
 const API_PATH = '/channel-manager/api'
 const MAX_BODY = 64 * 1024
@@ -73,6 +75,9 @@ export function apply(ctx, config = {}) {
   const store = createChannelStore({ dir: resolveDataDir(config) })
   const manager = createChannelManager(ctx, { store, config })
 
+  // Per-turn / per-session list-price cost for the conversation view.
+  ctx.sessionProjections.register(sessionCostProjection)
+
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: API_PATH,
@@ -130,6 +135,13 @@ export function apply(ctx, config = {}) {
               balance = null
             }
             result = { usage, plans, names, order, balance }
+            break
+          }
+          case 'sessionCosts': {
+            const ids = Array.isArray(input.sessionIds)
+              ? input.sessionIds.filter(id => typeof id === 'string' && id.length > 0 && id.length <= 512).slice(0, 200)
+              : []
+            result = { costs: computeSessionUsages(ids) }
             break
           }
           case 'savePlan':

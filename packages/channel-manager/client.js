@@ -74,6 +74,19 @@ window.__ModuleLoader__.load({
       planFooterSummary: '本周期 原价 {used} / 月费 {fee}',
       planFooterAllowanceUnset: '额度 —',
       deepseekAccountBalance: 'DeepSeek 账号余额',
+      turnCostLabel: '本轮原价',
+      turnCostHint: '本轮费用（原价）· 点击展开明细',
+      turnCostNote: '按原价估算：DeepSeek 官方价（峰谷计价）；非 DeepSeek 模型用内置价目表。不含会员套餐折算。',
+      sessionCostLabel: '本会话原价',
+      sessionCostNote: '按原价估算：DeepSeek 官方价（峰谷计价）；非 DeepSeek 模型用内置价目表。不含会员套餐折算。',
+      costCalls: '{n} 次调用',
+      costInput: '输入',
+      costCacheRead: '缓存读',
+      costCacheWrite: '缓存写',
+      costOutput: '输出',
+      costUnpriced: '有 {n} 次调用没有价格数据，未计入金额',
+      rowCostTitle: '本会话累计原价 {cost} · {calls} 次调用',
+      rowCostDetail: '累计原价 {cost} · 输入 {input} · 缓存 {cache} · 输出 {output}',
       usageDetailTitle: '今日用量',
       usageCalls: '{n} 次调用',
       usageInput: '输入',
@@ -321,6 +334,19 @@ window.__ModuleLoader__.load({
       planFooterSummary: 'Cycle list {used} / fee {fee}',
       planFooterAllowanceUnset: 'allowance —',
       deepseekAccountBalance: 'DeepSeek account balance',
+      turnCostLabel: 'Turn list price',
+      turnCostHint: 'Turn cost at list price · click for details',
+      turnCostNote: 'Estimated at list price: DeepSeek official rates (peak/off-peak); a small built-in table for other models. Excludes membership discounts.',
+      sessionCostLabel: 'Session list price',
+      sessionCostNote: 'Estimated at list price: DeepSeek official rates (peak/off-peak); a small built-in table for other models. Excludes membership discounts.',
+      costCalls: '{n} calls',
+      costInput: 'Input',
+      costCacheRead: 'Cache read',
+      costCacheWrite: 'Cache write',
+      costOutput: 'Output',
+      costUnpriced: '{n} calls had no price data and are not included in the amount',
+      rowCostTitle: 'Session total at list price {cost} · {calls} calls',
+      rowCostDetail: 'Total at list price {cost} · input {input} · cache {cache} · output {output}',
       usageDetailTitle: 'Today’s usage',
       usageCalls: '{n} calls',
       usageInput: 'in',
@@ -3230,6 +3256,27 @@ window.__ModuleLoader__.load({
 .chm-today-cost { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .chm-today-cost strong { font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-primary); }
 .chm-today-cost.is-rail strong { font-size: 10px; }
+.chm-row-cost { flex: none; order: -1; font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chm-row-cost-detail { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+.chm-turn-cost { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; max-width: 100%; }
+.chm-turn-cost-trigger { display: inline-flex; align-items: center; gap: 4px; height: calc(28px + var(--dsh-content-font-delta, 0px)); min-width: 0; padding: 4px 6px; border: none; border-radius: var(--dsw-radius-sm); background: transparent; color: var(--dsw-alias-label-tertiary); font-family: inherit; font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px); line-height: calc(24px + var(--dsh-content-font-delta, 0px)); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
+@media (hover: hover) { .chm-turn-cost-trigger:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); } }
+.chm-turn-cost-trigger:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
+.chm-turn-cost-value { color: var(--dsw-alias-label-secondary); }
+.chm-cost-chevron { width: 12px; height: 12px; opacity: .75; transition: transform 120ms ease; }
+.chm-cost-chevron.is-open { transform: rotate(180deg); }
+.chm-cost-details { box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; max-width: min(440px, 100%); padding: 12px 14px; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-secondary); font-family: var(--dsw-font-family); font-size: 12px; line-height: 18px; }
+.chm-cost-calls { color: var(--dsw-alias-label-primary); }
+.chm-cost-grid { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 0; }
+.chm-cost-grid dt { color: var(--dsw-alias-label-tertiary); }
+.chm-cost-grid dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.chm-cost-models { display: flex; flex-direction: column; gap: 2px; padding-top: 6px; border-top: 1px solid var(--dsw-alias-border-l1); }
+.chm-cost-model { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.chm-cost-model-name { min-width: 0; overflow-wrap: anywhere; color: var(--dsw-alias-label-tertiary); }
+.chm-cost-model-value { flex: none; font-variant-numeric: tabular-nums; }
+.chm-cost-note { margin: 0; color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere; }
+.chm-session-cost { display: inline-flex; align-items: baseline; gap: 5px; padding: 1px 8px; border-radius: var(--dsw-radius-sm); color: var(--dsw-alias-label-tertiary); font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px); line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px)); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chm-session-cost-value { color: var(--dsw-alias-label-secondary); }
 .chm-usage-title { font-weight: 600; color: var(--dsw-alias-label-primary); white-space: nowrap; }
 .chm-usage-main strong { color: var(--dsw-alias-label-primary); font-weight: 600; font-variant-numeric: tabular-nums; }
 .chm-usage-tag { font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary); }
@@ -3467,6 +3514,203 @@ window.__ModuleLoader__.load({
     }
 
     /* ------------------------------------------------------------------ *
+     * Conversation cost: per-turn badge, session pill, sidebar list amount
+     * ------------------------------------------------------------------ */
+    const SESSION_COST_KEY = 'channelManagerSessionCost'
+
+    /** ¥ amount with enough precision for sub-cent per-turn costs. */
+    function formatCostCny(value) {
+      const amount = Number(value)
+      if (!Number.isFinite(amount) || amount < 0) return '—'
+      if (amount === 0) return '¥0'
+      if (amount < 0.0001) return '<¥0.0001'
+      if (amount >= 1000) return `¥${amount.toLocaleString(undefined, { maximumFractionDigits: 0 })}`
+      if (amount >= 10) return `¥${amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+      if (amount >= 1) return `¥${amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 3 })}`
+      return `¥${amount.toLocaleString(undefined, { minimumFractionDigits: 4, maximumFractionDigits: 4 })}`
+    }
+
+    /** Compact token count (K / M / B). */
+    function formatTokenCount(value) {
+      const n = Math.max(0, Number(value) || 0)
+      if (n >= 1e9) return `${(n / 1e9).toFixed(2)}B`
+      if (n >= 1e6) return `${(n / 1e6).toFixed(2)}M`
+      if (n >= 1e3) return `${(n / 1e3).toFixed(1)}K`
+      return String(Math.round(n))
+    }
+
+    /** Per-session list amounts for the sidebar rows (batched HTTP lookups). */
+    const sessionCostCache = new Map()
+    const sessionCostPending = new Set()
+    const sessionCostListeners = new Set()
+    let sessionCostTimer = null
+    let sessionCostBusy = false
+    const SESSION_COST_TTL_MS = 25_000
+
+    function notifySessionCost() {
+      for (const listener of [...sessionCostListeners]) {
+        try { listener() } catch { /* a broken subscriber must not stop the rest */ }
+      }
+    }
+
+    async function flushSessionCosts() {
+      sessionCostTimer = null
+      if (sessionCostBusy || sessionCostPending.size === 0) return
+      const ids = [...sessionCostPending].slice(0, 200)
+      sessionCostPending.clear()
+      sessionCostBusy = true
+      try {
+        const result = await api('sessionCosts', { sessionIds: ids })
+        const costs = result?.costs || {}
+        const at = Date.now()
+        for (const id of ids) sessionCostCache.set(id, { at, value: costs[id] ?? null })
+        notifySessionCost()
+      } catch {
+        // Leave the cache untouched; the next interval retries.
+      } finally {
+        sessionCostBusy = false
+        if (sessionCostPending.size > 0) scheduleSessionCostFlush()
+      }
+    }
+
+    function scheduleSessionCostFlush() {
+      if (sessionCostTimer !== null) return
+      sessionCostTimer = setTimeout(() => { void flushSessionCosts() }, 40)
+    }
+
+    function requestSessionCost(sessionId) {
+      if (typeof sessionId !== 'string' || sessionId === '') return
+      const hit = sessionCostCache.get(sessionId)
+      if (hit && Date.now() - hit.at < SESSION_COST_TTL_MS) return
+      sessionCostPending.add(sessionId)
+      scheduleSessionCostFlush()
+    }
+
+    function useSessionCost(sessionId) {
+      const [entry, setEntry] = useState(() => sessionCostCache.get(sessionId) || null)
+      useEffect(() => {
+        let alive = true
+        const update = () => { if (alive) setEntry(sessionCostCache.get(sessionId) || null) }
+        sessionCostListeners.add(update)
+        update()
+        requestSessionCost(sessionId)
+        const timer = setInterval(() => requestSessionCost(sessionId), 30_000)
+        return () => {
+          alive = false
+          clearInterval(timer)
+          sessionCostListeners.delete(update)
+        }
+      }, [sessionId])
+      return entry && entry.value ? entry.value : null
+    }
+
+    /** Price shown in each sidebar conversation row (resting + hover strip). */
+    function SessionListCost({ sessionId }) {
+      const value = useSessionCost(sessionId)
+      if (!value) return null
+      const costText = formatCostCny(value.cost)
+      const tip = translate('rowCostTitle', { cost: costText, calls: value.calls })
+      return h('span', { className: 'chm-row-cost', title: tip, 'aria-label': tip }, costText)
+    }
+
+    /** Detailed line inside the sidebar row hover card. */
+    function SessionHoverCost({ sessionId }) {
+      const value = useSessionCost(sessionId)
+      if (!value) return null
+      const costText = formatCostCny(value.cost)
+      const text = translate('rowCostDetail', {
+        cost: costText,
+        input: formatTokenCount(value.input),
+        cache: formatTokenCount((Number(value.cacheRead) || 0) + (Number(value.cacheWrite) || 0)),
+        output: formatTokenCount(value.output),
+      })
+      return h('div', { className: 'chm-row-cost-detail' }, text)
+    }
+
+    const selectCostView = value => value ?? null
+
+    function CostChevron({ open }) {
+      return h('svg', {
+        className: open ? 'chm-cost-chevron is-open' : 'chm-cost-chevron',
+        viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true', focusable: 'false',
+      }, h('path', {
+        d: 'M4 6l4 4 4-4', stroke: 'currentColor', strokeWidth: 1.3,
+        strokeLinecap: 'round', strokeLinejoin: 'round',
+      }))
+    }
+
+    /** Turn-tail badge: this turn's list-price cost, click to expand the breakdown. */
+    function TurnCostBadge(props) {
+      const [open, setOpen] = useState(false)
+      const useProjection = typeof props.useProjection === 'function' ? props.useProjection : null
+      const view = useProjection === null ? null : useProjection(SESSION_COST_KEY, selectCostView)
+      const turn = props.turn
+      const turnNumber = turn !== null && typeof turn === 'object' && typeof turn.turn === 'number' ? turn.turn : null
+      if (view === null || turnNumber === null) return null
+      const reading = view.turns ? view.turns[String(turnNumber)] : null
+      if (!reading || !(reading.calls > 0)) return null
+      const costText = formatCostCny(reading.costCny)
+      const label = translate('turnCostLabel')
+      const tip = `${label} ${costText} · ${translate('turnCostHint')}`
+      return h('div', { className: 'chm-turn-cost' },
+        h('button', {
+          type: 'button',
+          className: 'chm-turn-cost-trigger',
+          'aria-expanded': open,
+          title: tip,
+          onClick: () => setOpen(value => !value),
+        },
+          h('span', { className: 'chm-turn-cost-label' }, label),
+          h('span', { className: 'chm-turn-cost-value' }, costText),
+          h(CostChevron, { open }),
+        ),
+        open
+          ? h('div', { className: 'chm-cost-details' },
+            h('div', { className: 'chm-cost-calls' }, translate('costCalls', { n: reading.calls })),
+            h('dl', { className: 'chm-cost-grid' },
+              h('dt', null, translate('costInput')), h('dd', null, formatTokenCount(reading.input)),
+              h('dt', null, translate('costCacheRead')), h('dd', null, formatTokenCount(reading.cacheRead)),
+              h('dt', null, translate('costCacheWrite')), h('dd', null, formatTokenCount(reading.cacheWrite)),
+              h('dt', null, translate('costOutput')), h('dd', null, formatTokenCount(reading.output)),
+            ),
+            reading.models && reading.models.length > 0
+              ? h('div', { className: 'chm-cost-models' },
+                reading.models.map((model, index) => h('div', { key: index, className: 'chm-cost-model' },
+                  h('span', { className: 'chm-cost-model-name' }, `${model.provider || '—'} / ${model.model || '—'}`),
+                  h('span', { className: 'chm-cost-model-value' }, formatCostCny(model.costCny)),
+                )),
+              )
+              : null,
+            reading.unpriced > 0
+              ? h('p', { className: 'chm-cost-note' }, translate('costUnpriced', { n: reading.unpriced }))
+              : null,
+            h('p', { className: 'chm-cost-note' }, translate('turnCostNote')),
+          )
+          : null,
+      )
+    }
+
+    /** Composer-dock pill: whole-session list-price cost. */
+    function SessionCostPill(props) {
+      const useProjection = typeof props.useProjection === 'function' ? props.useProjection : null
+      const view = useProjection === null ? null : useProjection(SESSION_COST_KEY, selectCostView)
+      if (view === null || !view.total || !(view.total.calls > 0)) return null
+      const total = view.total
+      const costText = formatCostCny(total.costCny)
+      const label = translate('sessionCostLabel')
+      const tip = [
+        `${label} ${costText}`,
+        translate('costCalls', { n: total.calls }),
+        `${translate('costInput')} ${formatTokenCount(total.input)} · ${translate('costCacheRead')} ${formatTokenCount(total.cacheRead)} · ${translate('costOutput')} ${formatTokenCount(total.output)}`,
+        translate('sessionCostNote'),
+      ].join('\n')
+      return h('span', { className: 'chm-session-cost', title: tip, 'aria-label': tip.replace(/\n/g, '; ') },
+        h('span', { className: 'chm-session-cost-label' }, label),
+        h('span', { className: 'chm-session-cost-value' }, costText),
+      )
+    }
+
+    /* ------------------------------------------------------------------ *
      * Client plugin export
      * ------------------------------------------------------------------ */
     return {
@@ -3477,6 +3721,8 @@ window.__ModuleLoader__.load({
       planPayback,
       planFooterSummary,
       planAllowanceText,
+      formatCostCny,
+      formatTokenCount,
       monthsSince,
       apply(ctx) {
         const t = ctx.locale.bind(NS)
@@ -3517,6 +3763,36 @@ window.__ModuleLoader__.load({
           id: 'channel-manager-today',
           order: 5,
         }, TodayCostFooter))
+
+        ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
+          name: 'conversation.chat.turnTail',
+          id: 'channel-manager-turn-cost',
+          order: 110,
+        }, TurnCostBadge))
+
+        ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+          name: 'conversation.composer.dock',
+          id: 'channel-manager-session-cost',
+          order: 2,
+        }, SessionCostPill))
+
+        ctx.slots.inject('sidebar.session.row.trailing', () => ctx.slots.register({
+          name: 'sidebar.session.row.trailing',
+          id: 'channel-manager-session-cost',
+          order: 10,
+        }, SessionListCost))
+
+        ctx.slots.inject('sidebar.workspaces.session.row.action', () => ctx.slots.register({
+          name: 'sidebar.workspaces.session.row.action',
+          id: 'channel-manager-session-cost',
+          order: 10,
+        }, SessionListCost))
+
+        ctx.slots.inject('sidebar.session.row.hover', () => ctx.slots.register({
+          name: 'sidebar.session.row.hover',
+          id: 'channel-manager-session-cost',
+          order: 10,
+        }, SessionHoverCost))
       },
     }
   },

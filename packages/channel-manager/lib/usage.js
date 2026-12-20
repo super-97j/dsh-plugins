@@ -83,6 +83,21 @@ function priceForTime(modelId, ms) {
   return price
 }
 
+/**
+ * USD list cost of one assistant message at `time` (DeepSeek official price
+ * with peak/off-peak for DeepSeek models, the small built-in table for the
+ * other routed models). Returns null when the model has no known price.
+ */
+export function costUsdOf(modelId, time, usage) {
+  const price = priceForTime(modelId, time)
+  if (price === null) return null
+  const input = Number(usage?.inputTokens) || 0
+  const output = Number(usage?.outputTokens) || 0
+  const cacheRead = Number(usage?.cacheReadTokens) || 0
+  const cacheWrite = Number(usage?.cacheWriteTokens) || 0
+  return (cacheRead * price.cacheHit + input * price.cacheMiss + cacheWrite * price.cacheWrite + output * price.output) / 1e6
+}
+
 /** Split one zstd stream file into decompressed chunks (frames are concatenated). */
 function decompressFrames(buf) {
   const chunks = []
@@ -149,10 +164,8 @@ export function aggregateSessionText(text) {
     entry.output += output
     entry.cacheRead += cacheRead
     entry.cacheWrite += cacheWrite
-    const price = priceForTime(model, time)
-    if (price !== null) {
-      entry.usd += (cacheRead * price.cacheHit + input * price.cacheMiss + cacheWrite * price.cacheWrite + output * price.output) / 1e6
-    }
+    const usd = costUsdOf(model, time, usage)
+    if (usd !== null) entry.usd += usd
   }
   return days
 }
@@ -294,4 +307,68 @@ export function computeRangeUsage({ fromDay, toDay, root = sessionsRoot() }) {
     }
   }
   return finalize(totals)
+}
+
+/** Map every session directory under the sessions root to its log file. */
+function sessionFileIndex(root) {
+  const map = new Map()
+  let workspaces
+  try { workspaces = fs.readdirSync(root, { withFileTypes: true }) } catch { return map }
+  for (const workspace of workspaces) {
+    if (!workspace.isDirectory()) continue
+    const workspaceDir = path.join(root, workspace.name)
+    let entries
+    try { entries = fs.readdirSync(workspaceDir, { withFileTypes: true }) } catch { continue }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue
+      const dir = path.join(workspaceDir, entry.name)
+      let names
+      try { names = fs.readdirSync(dir) } catch { continue }
+      const file = names.find(name => name.startsWith('session.v4') && name.endsWith('.zstd'))
+      if (file) map.set(entry.name, path.join(dir, file))
+    }
+  }
+  return map
+}
+
+/**
+ * Whole-log list-price usage of each requested session (CNY), keyed by
+ * session id. A session whose log cannot be found maps to null. Used by the
+ * sidebar conversation list to show how much each conversation cost.
+ *
+ * @param {string[]} sessionIds
+ * @param {{ root?: string }} [options]
+ * @returns {Record<string, { cost: number, calls: number, input: number, output: number, cacheRead: number, cacheWrite: number, tokens: number } | null>}
+ */
+export function computeSessionUsages(sessionIds, { root = sessionsRoot() } = {}) {
+  const out = {}
+  const ids = Array.isArray(sessionIds)
+    ? sessionIds.filter(id => typeof id === 'string' && id !== '')
+    : []
+  if (ids.length === 0) return out
+  const index = sessionFileIndex(root)
+  for (const id of ids) {
+    const file = index.get(id)
+    if (!file) { out[id] = null; continue }
+    let stat
+    try { stat = fs.statSync(file) } catch { out[id] = null; continue }
+    const days = readSessionFile(file, stat)
+    const totals = {}
+    for (const part of Object.values(days)) {
+      for (const [provider, row] of Object.entries(part)) addRow(totals[provider] ??= emptyTotals(), row)
+    }
+    const byProvider = finalize(totals)
+    const sum = { cost: 0, calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, tokens: 0 }
+    for (const row of Object.values(byProvider)) {
+      sum.cost += row.cost
+      sum.calls += row.calls
+      sum.input += row.input
+      sum.output += row.output
+      sum.cacheRead += row.cacheRead
+      sum.cacheWrite += row.cacheWrite
+      sum.tokens += row.tokens
+    }
+    out[id] = sum
+  }
+  return out
 }

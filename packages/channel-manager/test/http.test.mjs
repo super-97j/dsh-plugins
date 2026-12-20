@@ -66,6 +66,7 @@ function makeHarness() {
     effect(fn) { fn() },
     webServer: { register(definition) { route = definition; return () => {} } },
     tools: { register(tool) { tools.push(tool); return () => {} } },
+    sessionProjections: { register() { return { dispose() {} } } },
   }
   return { ctx, entry, secrets, getRoute: () => route, tools }
 }

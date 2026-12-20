@@ -44,6 +44,11 @@ test('client bundle registers the sidebar panel and localized dictionaries', asy
     'sidebar.panellist:channel-manager',
     'main:channel-manager',
     'sidebar.footer.action:channel-manager-today',
+    'conversation.chat.turnTail:channel-manager-turn-cost',
+    'conversation.composer.dock:channel-manager-session-cost',
+    'sidebar.session.row.trailing:channel-manager-session-cost',
+    'sidebar.workspaces.session.row.action:channel-manager-session-cost',
+    'sidebar.session.row.hover:channel-manager-session-cost',
   ])
 
   const zh = new Set(Object.keys(dictionaries.channelManager.zh))
@@ -287,4 +292,25 @@ test('planFooterSummary exposes current-cycle usage, payback and header totals f
   // The totals do not depend on the display order.
   assert.equal(fullOrder.used, summary.used)
   assert.equal(fullOrder.today, summary.today)
+})
+
+test('formatCostCny and formatTokenCount keep per-turn costs readable', async () => {
+  let captured
+  globalThis.window = { __ModuleLoader__: { load(entry) { captured = entry } } }
+  await import('../client.js?test=' + Date.now())
+  const React = {
+    createElement() {}, Fragment: Symbol('Fragment'),
+    useState() {}, useEffect() {}, useMemo() {}, useCallback() {}, useRef() {},
+  }
+  const plugin = captured.factory(() => React)
+  assert.equal(plugin.formatCostCny(0), '¥0')
+  assert.equal(plugin.formatCostCny(0.0428), '¥0.0428')
+  assert.equal(plugin.formatCostCny(0.00004), '<¥0.0001')
+  assert.equal(plugin.formatCostCny(1.2345), '¥1.235')
+  assert.equal(plugin.formatCostCny(12.3456), '¥12.35')
+  assert.equal(plugin.formatCostCny(1234.5), '¥1,235')
+  assert.equal(plugin.formatCostCny(-1), '—')
+  assert.equal(plugin.formatTokenCount(999), '999')
+  assert.equal(plugin.formatTokenCount(12345), '12.3K')
+  assert.equal(plugin.formatTokenCount(1234567), '1.23M')
 })
