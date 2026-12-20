@@ -12,7 +12,33 @@ export function resolveDataDir(config = {}) {
 }
 
 function emptyState() {
-  return { version: VERSION, tests: [], manualQuotas: {}, order: [] }
+  return { version: VERSION, tests: [], manualQuotas: {}, plans: {}, order: [] }
+}
+
+/**
+ * One manually recorded membership plan for a channel:
+ * { tier, fee, currency, allowance }. `allowance` is the included monthly
+ * usage (same currency as the fee) when known; null means "not stated".
+ */
+function normalizePlan(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const tier = typeof raw.tier === 'string' ? raw.tier.trim().slice(0, 80) : ''
+  const fee = Number(raw.fee)
+  if (!Number.isFinite(fee) || fee <= 0 || fee > 1e7) return null
+  const currency = raw.currency === 'CNY' ? 'CNY' : 'USD'
+  let allowance = null
+  if (raw.allowance !== null && raw.allowance !== undefined && raw.allowance !== '') {
+    const value = Number(raw.allowance)
+    if (!Number.isFinite(value) || value <= 0 || value > 1e9) return null
+    allowance = value
+  }
+  return {
+    tier,
+    fee,
+    currency,
+    allowance,
+    updatedAt: Number.isFinite(Number(raw.updatedAt)) ? Number(raw.updatedAt) : 0,
+  }
 }
 
 function normalizeManualQuota(raw) {
@@ -52,12 +78,19 @@ function normalizeState(raw) {
       if (normalized) manualQuotas[provider] = normalized
     }
   }
+  const plans = {}
+  if (raw.plans && typeof raw.plans === 'object' && !Array.isArray(raw.plans)) {
+    for (const [provider, value] of Object.entries(raw.plans)) {
+      const normalized = normalizePlan(value)
+      if (normalized) plans[provider] = normalized
+    }
+  }
   const order = Array.isArray(raw.order)
     ? [...new Set(raw.order
       .filter(id => typeof id === 'string' && id.trim())
       .map(id => id.trim()))].slice(0, 500)
     : []
-  return { version: VERSION, tests: tests.slice(0, MAX_TESTS), manualQuotas, order }
+  return { version: VERSION, tests: tests.slice(0, MAX_TESTS), manualQuotas, plans, order }
 }
 
 function clone(value) {
@@ -123,9 +156,11 @@ export function createChannelStore({ dir } = {}) {
       current.tests = current.tests.filter(item => item && item.provider !== provider)
       const hadManual = Object.prototype.hasOwnProperty.call(current.manualQuotas, provider)
       if (hadManual) delete current.manualQuotas[provider]
+      const hadPlan = Object.prototype.hasOwnProperty.call(current.plans, provider)
+      if (hadPlan) delete current.plans[provider]
       const beforeOrder = current.order.length
       current.order = current.order.filter(id => id !== provider)
-      if (current.tests.length !== before || hadManual || current.order.length !== beforeOrder) await persist()
+      if (current.tests.length !== before || hadManual || hadPlan || current.order.length !== beforeOrder) await persist()
     },
 
     async setOrder(order) {
@@ -152,6 +187,24 @@ export function createChannelStore({ dir } = {}) {
       const current = await load()
       if (Object.prototype.hasOwnProperty.call(current.manualQuotas, provider)) {
         delete current.manualQuotas[provider]
+        await persist()
+      }
+    },
+
+    async setPlan(provider, record) {
+      const current = await load()
+      const normalized = normalizePlan(record)
+      if (!normalized) throw new Error('invalid plan')
+      normalized.updatedAt = Date.now()
+      current.plans[provider] = normalized
+      await persist()
+      return clone(normalized)
+    },
+
+    async removePlan(provider) {
+      const current = await load()
+      if (Object.prototype.hasOwnProperty.call(current.plans, provider)) {
+        delete current.plans[provider]
         await persist()
       }
     },

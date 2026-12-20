@@ -35,6 +35,33 @@ window.__ModuleLoader__.load({
       usageTodayHint: '来自本机会话日志的今日用量。折算前 = 原价（DeepSeek 官方价，按官方峰谷时段计价）；折算后 = 原价 × 会员折扣（月费 ÷ 每月额度，如 Ollama Cloud Pro $20/月含 $60 额度 → 1/3 价）。没有会员数据的渠道只显示折算前。',
       usageAfter: '折算后',
       usageBefore: '折算前',
+      planSection: '会员套餐',
+      planBadge: '会员',
+      planNone: '还没有记录会员套餐。填一下档次、月费和额度，就能看到按原价用 API 要花多少钱、会员折算多少钱、本月回本没有。',
+      planAdd: '记录会员套餐',
+      planEdit: '编辑会员套餐',
+      planDialogTitle: '会员套餐',
+      planDialogSubtitle: '{name} · 只保存在本机',
+      planFieldTier: '档次（如 Pro / Max）',
+      planFieldTierPlaceholder: 'Pro',
+      planFieldFee: '月费',
+      planFieldCurrency: '币种',
+      planFieldAllowance: '每月额度（选填）',
+      planFieldAllowancePlaceholder: '如 60',
+      planHint: '折算后的会员价 = 原价 × 月费 ÷ 每月额度；没填额度就按月费 ÷ 当月天数。回本 = 本月 API 原价累计 ÷ 月费。',
+      planSave: '保存套餐',
+      planSaved: '已保存会员套餐',
+      planCleared: '已清除会员套餐',
+      planClearRecord: '清除套餐记录',
+      planClearConfirmBtn: '再点一次确认清除',
+      planInvalidFee: '月费必须是正数',
+      planInvalidAllowance: '每月额度必须是正数',
+      planLine: '会员 {tier} · {fee}/月',
+      planAllowanceSuffix: ' · 额度 {amount}',
+      planMonthLine: '本月原价 {cost} · 月费 {fee}',
+      planPaybackDone: '已回本（多省 {over}）',
+      planPaybackLeft: '还差 {left} 回本',
+      planTodayLine: '今日原价 {list} → 会员折算 {member}',
       usageDetailTitle: '今日用量',
       usageCalls: '{n} 次调用',
       usageInput: '输入',
@@ -243,6 +270,33 @@ window.__ModuleLoader__.load({
       usageTodayHint: 'Today’s usage, summed from the local Session logs. Before = list price (DeepSeek official rates, peak/off-peak aware); After = list price × membership discount (monthly fee ÷ monthly allowance; e.g. Ollama Cloud Pro $20/month incl. $60 → one third). Channels without membership data show the list price only.',
       usageAfter: 'After',
       usageBefore: 'Before',
+      planSection: 'Membership plan',
+      planBadge: 'Plan',
+      planNone: 'No membership plan recorded yet. Fill in the tier, monthly fee and allowance to see the API list price, the member-discounted price, and whether the plan has paid for itself this month.',
+      planAdd: 'Record membership plan',
+      planEdit: 'Edit membership plan',
+      planDialogTitle: 'Membership plan',
+      planDialogSubtitle: '{name} · stored on this machine only',
+      planFieldTier: 'Tier (e.g. Pro / Max)',
+      planFieldTierPlaceholder: 'Pro',
+      planFieldFee: 'Monthly fee',
+      planFieldCurrency: 'Currency',
+      planFieldAllowance: 'Monthly allowance (optional)',
+      planFieldAllowancePlaceholder: 'e.g. 60',
+      planHint: 'Member price = list price × monthly fee ÷ monthly allowance; without an allowance the fee is spread over the days of the month. Payback = month-to-date list price ÷ monthly fee.',
+      planSave: 'Save plan',
+      planSaved: 'Membership plan saved',
+      planCleared: 'Membership plan cleared',
+      planClearRecord: 'Clear plan record',
+      planClearConfirmBtn: 'Click again to confirm',
+      planInvalidFee: 'Monthly fee must be a positive number',
+      planInvalidAllowance: 'Monthly allowance must be a positive number',
+      planLine: '{tier} plan · {fee}/mo',
+      planAllowanceSuffix: ' · {amount} allowance',
+      planMonthLine: 'Month list price {cost} · fee {fee}',
+      planPaybackDone: 'Paid back (+{over})',
+      planPaybackLeft: '{left} short of paying back',
+      planTodayLine: 'Today list {list} → member {member}',
       usageDetailTitle: 'Today’s usage',
       usageCalls: '{n} calls',
       usageInput: 'in',
@@ -543,33 +597,59 @@ window.__ModuleLoader__.load({
     const OLLAMA_PLAN_FEE_BY_ALLOWANCE = { 60: 20, 300: 100, 1000: 500 }
 
     /**
-     * 「折算后（会员价）」= 折算前（DeepSeek 原价）× 会员折扣，折扣 = 月费 ÷
-     * 每月额度。Only a channel whose quota exposes a currency allowance with a
-     * known plan fee (Ollama Cloud) can be derived; other channels return null
-     * and keep showing the list price only.
+     * 「折算后（会员价）」= 折算前（DeepSeek 原价）× 会员折扣。
+     *
+     * With a manually recorded plan: discount = 月费 ÷ 每月额度 (same currency),
+     * or the fee spread over the days of the month when no allowance is given.
+     * Without a plan, Ollama Cloud falls back to the plan fee implied by the
+     * quota allowance ($60 → Pro $20, $300 → Max $100, $1000 → Team $500).
      *
      * @param entry - one provider bucket from `usage.byProvider` (cost = 折算前).
      * @param quota - that channel's quota snapshot, or null.
-     * @param usage - the whole `state.usage` (currency, fx rates).
-     * @returns `{ amount, currency, discount, fee, allowance }` or null.
+     * @param usage - the whole `state.usage` (currency, fx rates, day).
+     * @param plan - the recorded membership plan of this channel, or null.
+     * @returns `{ amount, currency, discount, fee, allowance, source }` or null.
      */
-    function memberPriceOf(entry, quota, usage) {
-      if (!entry || !quota || quota.status !== 'ok' || !Array.isArray(quota.windows)) return null
+    function memberPriceOf(entry, quota, usage, plan = null) {
+      const listCost = Number(entry?.cost)
+      if (!Number.isFinite(listCost) || listCost <= 0) return null
+      const currency = usage?.currency || 'CNY'
+      const usdToCny = Number(usage?.rates?.CNY) || 6.7038
+
+      if (plan && Number.isFinite(Number(plan.fee)) && Number(plan.fee) > 0) {
+        const fee = Number(plan.fee)
+        const feeCurrency = plan.currency === 'CNY' ? 'CNY' : 'USD'
+        const feeCny = feeCurrency === 'CNY' ? fee : fee * usdToCny
+        let allowance = Number.isFinite(Number(plan.allowance)) && Number(plan.allowance) > 0 ? Number(plan.allowance) : null
+        if (allowance === null && feeCurrency === 'USD' && quota && Array.isArray(quota.windows)) {
+          const balance = quota.windows.find(w => w && w.unit === 'currency' && Number(w.allowance) > 0)
+          if (balance) allowance = Number(balance.allowance)
+        }
+        if (allowance !== null) {
+          const discount = fee / allowance
+          return { amount: listCost * discount, currency, discount, fee, feeCurrency, allowance, source: 'plan' }
+        }
+        const days = daysInMonth(usage?.day)
+        return { amount: feeCny / days, currency, discount: null, fee, feeCurrency, allowance: null, source: 'plan-daily' }
+      }
+
+      if (!quota || quota.status !== 'ok' || !Array.isArray(quota.windows)) return null
       const balance = quota.windows.find(w => w && w.unit === 'currency' && Number(w.allowance) > 0)
       if (!balance) return null
       const allowance = Number(balance.allowance)
       const fee = OLLAMA_PLAN_FEE_BY_ALLOWANCE[allowance]
       if (!fee) return null
-      const listCost = Number(entry.cost)
-      if (!Number.isFinite(listCost) || listCost <= 0) return null
       const discount = fee / allowance
-      return {
-        amount: listCost * discount,
-        currency: usage?.currency || 'CNY',
-        discount,
-        fee,
-        allowance,
-      }
+      return { amount: listCost * discount, currency, discount, fee, feeCurrency: 'USD', allowance, source: 'quota' }
+    }
+
+    /** Days in the month of a YYYY-MM-DD day key (fallback: current month). */
+    function daysInMonth(dayKey) {
+      const match = /^(\d{4})-(\d{2})-\d{2}$/.exec(String(dayKey || ''))
+      const now = new Date()
+      const year = match ? Number(match[1]) : now.getFullYear()
+      const month = match ? Number(match[2]) : now.getMonth() + 1
+      return new Date(year, month, 0).getDate()
     }
 
     function formatQuotaNumber(value, digits = 6) {
@@ -1019,11 +1099,11 @@ window.__ModuleLoader__.load({
     /* ------------------------------------------------------------------ *
      * Channel card
      * ------------------------------------------------------------------ */
-    function UsageLine({ usage, provider, quota = null, t }) {
+    function UsageLine({ usage, provider, quota = null, plan = null, t }) {
       if (!usage || usage.available !== true) return null
       const entry = usage.byProvider?.[provider]
       if (!entry || (entry.calls === 0 && entry.cost === 0)) return null
-      const member = memberPriceOf(entry, quota, usage)
+      const member = memberPriceOf(entry, quota, usage, plan)
       const breakdown = []
       if (entry.input > 0) breakdown.push(`${t('usageInput')} ${formatTokens(entry.input)}`)
       if (entry.output > 0) breakdown.push(`${t('usageOutput')} ${formatTokens(entry.output)}`)
@@ -1056,7 +1136,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function ChannelCard({ channel, defaultSel, tests, testingMap, pendingDefaultKey, otherRefUsers = [], quota = null, quotaLoading = false, usage = null, selected = false, onSelect = null, cardRef = null, onOpenQuota, onState, onNotice, onError, onOpenEdit, onTest, onSetDefault, t }) {
+    function ChannelCard({ channel, defaultSel, tests, testingMap, pendingDefaultKey, otherRefUsers = [], quota = null, quotaLoading = false, usage = null, plan = null, selected = false, onSelect = null, cardRef = null, onOpenQuota, onOpenPlan, onState, onNotice, onError, onOpenEdit, onTest, onSetDefault, t }) {
       const [expanded, setExpanded] = useState(false)
       const [showAllModels, setShowAllModels] = useState(false)
       const [keyOpen, setKeyOpen] = useState(false)
@@ -1288,7 +1368,8 @@ window.__ModuleLoader__.load({
         ),
         channel.modelError ? h('div', { className: 'chm-card-note' }, h('p', { className: 'chm-inline-error' }, channel.modelError)) : null,
         channel.locked ? h('div', { className: 'chm-card-note' }, h('p', { className: 'chm-hint', style: { margin: 0 } }, t('lockedHint'))) : null,
-        h(UsageLine, { usage, provider: channel.id, quota, t }),
+        h(UsageLine, { usage, provider: channel.id, quota, plan, t }),
+        h(PlanLine, { plan, monthEntry: usage?.month?.byProvider?.[channel.id] || null, usage, t }),
         h(QuotaStrip, {
           channel,
           quota,
@@ -1326,6 +1407,14 @@ window.__ModuleLoader__.load({
           h('div', { className: 'chm-section-title' }, h(Icon, { name: 'key', size: 14 }), t('keySection')),
           credentialBlock,
           keyError ? h('p', { className: 'chm-inline-error', role: 'alert' }, keyError) : null,
+          h('div', { className: 'chm-plan-edit' },
+            h('div', { className: 'chm-section-title' }, h(Icon, { name: 'key', size: 14 }), t('planSection')),
+            h('p', { className: 'chm-hint', style: { margin: '0 0 6px' } }, plan ? '' : t('planNone')),
+            h('button', {
+              type: 'button', className: 'chm-btn chm-btn-sm',
+              onClick: () => onOpenPlan?.(channel),
+            }, h(Icon, { name: 'edit', size: 13 }), plan ? t('planEdit') : t('planAdd')),
+          ),
           h('div', { className: 'chm-details-foot' },
             channel.managed && !channel.locked
               ? h('button', { type: 'button', className: 'chm-btn chm-btn-sm', 'aria-label': `${t('editChannel')}：${channel.name}`, onClick: () => onOpenEdit(channel) }, h(Icon, { name: 'edit', size: 13 }), t('editChannel'))
@@ -1820,6 +1909,197 @@ window.__ModuleLoader__.load({
     }
 
     /* ------------------------------------------------------------------ *
+     * Membership plan dialog (manual: tier, monthly fee, allowance)
+     * ------------------------------------------------------------------ */
+    function PlanDialog({ channel, plan, onClose, onDone, t }) {
+      const [tier, setTier] = useState(plan?.tier || '')
+      const [fee, setFee] = useState(plan ? String(plan.fee) : '')
+      const [currency, setCurrency] = useState(plan?.currency === 'CNY' ? 'CNY' : 'USD')
+      const [allowance, setAllowance] = useState(plan && plan.allowance ? String(plan.allowance) : '')
+      const [busy, setBusy] = useState('')
+      const [error, setError] = useState('')
+      const [clearConfirm, setClearConfirm] = useState(false)
+      const titleId = 'chm-plan-dialog-title'
+      const errorRef = useRef(null)
+      const firstInputRef = useRef(null)
+      const openerRef = useRef(null)
+
+      useEffect(() => {
+        openerRef.current = document.activeElement
+        if (firstInputRef.current) firstInputRef.current.focus()
+        return () => {
+          const opener = openerRef.current
+          if (opener && typeof opener.focus === 'function' && opener.isConnected) {
+            try { opener.focus({ preventScroll: true }) } catch {}
+          }
+        }
+      }, [])
+
+      useEffect(() => {
+        const onKeyDown = event => {
+          if (event.key === 'Escape' && !busy) {
+            event.preventDefault()
+            onClose()
+          }
+        }
+        window.addEventListener('keydown', onKeyDown)
+        return () => window.removeEventListener('keydown', onKeyDown)
+      }, [busy, onClose])
+
+      useEffect(() => {
+        if (error && errorRef.current) errorRef.current.focus()
+      }, [error])
+
+      async function submit(event) {
+        if (event) event.preventDefault()
+        if (busy) return
+        setError('')
+        const feeText = String(fee).trim()
+        const feeValue = Number(feeText)
+        if (!feeText || !Number.isFinite(feeValue) || feeValue <= 0) {
+          setError(t('planInvalidFee'))
+          return
+        }
+        let allowanceValue = null
+        if (String(allowance).trim() !== '') {
+          allowanceValue = Number(allowance)
+          if (!Number.isFinite(allowanceValue) || allowanceValue <= 0) {
+            setError(t('planInvalidAllowance'))
+            return
+          }
+        }
+        setBusy('save')
+        try {
+          const result = await api('savePlan', {
+            provider: channel.id,
+            tier,
+            fee: feeValue,
+            currency,
+            allowance: allowanceValue,
+          })
+          onDone(result, t('planSaved'))
+        } catch (saveError) {
+          setError(saveError instanceof Error ? saveError.message : t('unexpected'))
+          setBusy('')
+        }
+      }
+
+      async function clearRecord() {
+        if (busy) return
+        if (!clearConfirm) {
+          setClearConfirm(true)
+          return
+        }
+        setError('')
+        setBusy('clear')
+        try {
+          const result = await api('clearPlan', { provider: channel.id })
+          onDone(result, t('planCleared'))
+        } catch (clearError) {
+          setError(clearError instanceof Error ? clearError.message : t('unexpected'))
+          setBusy('')
+          setClearConfirm(false)
+        }
+      }
+
+      const field = (label, control) => h('div', { className: 'chm-field' },
+        h('label', { className: 'chm-label', htmlFor: control.props.id }, label),
+        control,
+      )
+
+      return h('div', {
+        className: 'chm-modal-backdrop',
+        onMouseDown: event => { if (event.target === event.currentTarget && !busy) onClose() },
+      }, h('div', {
+        className: 'chm-modal',
+        role: 'dialog',
+        'aria-modal': 'true',
+        'aria-labelledby': titleId,
+      },
+        h('div', { className: 'chm-modal-head' },
+          h('div', null,
+            h('h2', { className: 'chm-modal-title', id: titleId }, t('planDialogTitle')),
+            h('p', { className: 'chm-modal-sub' }, t('planDialogSubtitle', { name: channel.name || channel.id })),
+          ),
+          h('button', {
+            type: 'button', className: 'chm-btn chm-btn-sm chm-btn-quiet', 'aria-label': t('close'),
+            disabled: Boolean(busy), onClick: onClose,
+          }, h(Icon, { name: 'x', size: 15 })),
+        ),
+        h('form', { onSubmit: submit, noValidate: true },
+          h('div', { className: 'chm-modal-body' },
+            error ? h('div', { ref: errorRef, tabIndex: -1, className: 'chm-banner is-error', role: 'alert' }, h('span', null, error)) : null,
+            h('p', { className: 'chm-hint', style: { margin: 0 } }, t('planHint')),
+            field(t('planFieldTier'),
+              h('input', {
+                ref: firstInputRef, id: 'chm-plan-field-tier', className: 'chm-input', value: tier, maxLength: 80,
+                placeholder: t('planFieldTierPlaceholder'), disabled: Boolean(busy),
+                onChange: event => setTier(event.target.value),
+              })),
+            h('div', { className: 'chm-field-row' },
+              field(t('planFieldFee'),
+                h('input', {
+                  id: 'chm-plan-field-fee', className: 'chm-input', type: 'number', inputMode: 'decimal',
+                  min: '0', step: 'any', value: fee, disabled: Boolean(busy),
+                  onChange: event => setFee(event.target.value),
+                })),
+              field(t('planFieldCurrency'),
+                h('select', {
+                  id: 'chm-plan-field-currency', className: 'chm-input', value: currency, disabled: Boolean(busy),
+                  onChange: event => setCurrency(event.target.value),
+                }, ['USD', 'CNY'].map(item => h('option', { key: item, value: item }, item)))),
+            ),
+            field(t('planFieldAllowance'),
+              h('input', {
+                id: 'chm-plan-field-allowance', className: 'chm-input', type: 'number', inputMode: 'decimal',
+                min: '0', step: 'any', value: allowance, placeholder: t('planFieldAllowancePlaceholder'),
+                disabled: Boolean(busy), onChange: event => setAllowance(event.target.value),
+              })),
+          ),
+          h('div', { className: 'chm-modal-foot' },
+            plan ? h('div', { className: 'chm-modal-delete' },
+              h('button', {
+                type: 'button', className: 'chm-btn chm-btn-sm chm-btn-danger',
+                disabled: Boolean(busy), onClick: () => void clearRecord(),
+              }, h(Icon, { name: 'trash', size: 13 }), busy === 'clear' ? t('deleting') : clearConfirm ? t('planClearConfirmBtn') : t('planClearRecord')),
+            ) : h('span'),
+            h('div', { className: 'chm-modal-foot-right' },
+              h('button', { type: 'button', className: 'chm-btn', disabled: Boolean(busy), onClick: onClose }, t('cancel')),
+              h('button', { type: 'submit', className: 'chm-btn chm-btn-primary', disabled: Boolean(busy) }, busy === 'save' ? t('saving') : t('planSave')),
+            ),
+          ),
+        ),
+      ))
+    }
+
+    /** One-line membership plan summary + month-to-date payback status. */
+    function PlanLine({ plan, monthEntry, usage, t }) {
+      if (!plan) return null
+      const rate = Number(usage?.rates?.CNY) || 6.7038
+      const feeCny = plan.currency === 'CNY' ? Number(plan.fee) : Number(plan.fee) * rate
+      const feeText = plan.currency === 'CNY' ? `¥${formatQuotaNumber(plan.fee)}` : `$${formatQuotaNumber(plan.fee)}`
+      const allowanceText = plan.allowance
+        ? `${plan.currency === 'CNY' ? '¥' : '$'}${formatQuotaNumber(plan.allowance)}`
+        : ''
+      const monthCost = Number(monthEntry?.cost) || 0
+      const payback = monthCost >= feeCny
+      const diff = Math.abs(monthCost - feeCny)
+      const money = value => formatUsageMoney(value, usage)
+      return h('div', { className: 'chm-plan' },
+        h('span', { className: 'chm-plan-badge' }, t('planBadge')),
+        h('span', { className: 'chm-plan-text' },
+          t('planLine', { tier: plan.tier || '—', fee: feeText }),
+          plan.allowance ? t('planAllowanceSuffix', { amount: allowanceText }) : '',
+        ),
+        h('span', { className: 'chm-plan-payback' },
+          t('planMonthLine', { cost: money(monthCost), fee: money(feeCny) }),
+          ' · ',
+          payback ? t('planPaybackDone', { over: money(diff) }) : t('planPaybackLeft', { left: money(diff) }),
+        ),
+      )
+    }
+
+    /* ------------------------------------------------------------------ *
      * Page
      * ------------------------------------------------------------------ */
     function ChannelsPage({ t }) {
@@ -1835,6 +2115,7 @@ window.__ModuleLoader__.load({
       const [quotaLoading, setQuotaLoading] = useState(true)
       const [quotaError, setQuotaError] = useState('')
       const [quotaDialog, setQuotaDialog] = useState(null)
+      const [planDialog, setPlanDialog] = useState(null)
       const [selectedId, setSelectedId] = useState('')
       const [navQuery, setNavQuery] = useState('')
       const [sorting, setSorting] = useState(false)
@@ -1983,6 +2264,13 @@ window.__ModuleLoader__.load({
         }
         void refreshQuotas(true)
       }, [refreshQuotas])
+
+      const planDone = useCallback((_result, message) => {
+        setPlanDialog(null)
+        setNotice(message)
+        setError('')
+        void refresh(true)
+      }, [refresh])
 
       const withState = useCallback(nextState => { setState(nextState); void refreshQuotas(true) }, [refreshQuotas])
 
@@ -2195,8 +2483,8 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'chm-page' },
         h('div', {
           className: 'chm-inner',
-          inert: dialog || quotaDialog ? true : undefined,
-          'aria-hidden': dialog || quotaDialog ? 'true' : undefined,
+          inert: dialog || quotaDialog || planDialog ? true : undefined,
+          'aria-hidden': dialog || quotaDialog || planDialog ? 'true' : undefined,
         },
           header,
           h('div', { className: 'chm-summary' },
@@ -2265,7 +2553,7 @@ window.__ModuleLoader__.load({
                           const quick = quotaQuickInfo(quotaMap[channel.id], t)
                           const usageEntry = state.usage?.available ? state.usage.byProvider?.[channel.id] : null
                           const hasUsage = Boolean(usageEntry && (usageEntry.calls > 0 || usageEntry.cost > 0))
-                          const memberPrice = hasUsage ? memberPriceOf(usageEntry, quotaMap[channel.id], state.usage) : null
+                          const memberPrice = hasUsage ? memberPriceOf(usageEntry, quotaMap[channel.id], state.usage, state.plans?.[channel.id] || null) : null
                           const dragging = dragState?.id === channel.id
                           const dropTarget = dragState && dragState.id !== channel.id && dragState.overId === channel.id
                           const wrapClass = `chm-navitem-wrap${sorting ? ' is-sorting' : ''}${dragging ? ' is-dragging' : ''}${dropTarget ? ` is-drop-${dragState.position}` : ''}`
@@ -2371,7 +2659,9 @@ window.__ModuleLoader__.load({
                     quota: quotaMap[channel.id] || null,
                     quotaLoading,
                     usage: state.usage || null,
+                    plan: state.plans?.[channel.id] || null,
                     onOpenQuota: target => setQuotaDialog({ channel: target }),
+                    onOpenPlan: target => setPlanDialog({ channel: target }),
                     onState: withState,
                     onNotice: showNotice,
                     onError: setError,
@@ -2396,6 +2686,13 @@ window.__ModuleLoader__.load({
           manual: quotaSnapshot?.quotas?.[quotaDialog.channel.id]?.manual || null,
           onClose: () => setQuotaDialog(null),
           onDone: quotaDone,
+          t,
+        }) : null,
+        planDialog ? h(PlanDialog, {
+          channel: planDialog.channel,
+          plan: state.plans?.[planDialog.channel.id] || null,
+          onClose: () => setPlanDialog(null),
+          onDone: planDone,
           t,
         }) : null,
       )
@@ -2708,10 +3005,20 @@ window.__ModuleLoader__.load({
   display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px;
   margin: 0 18px 10px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary);
 }
+.chm-plan { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 0 18px 10px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+.chm-plan-badge { display: inline-flex; align-items: center; height: 16px; padding: 0 5px; border-radius: var(--dsw-radius-xs); background: var(--dsw-alias-bg-module-platform); color: var(--dsw-alias-label-secondary); font-size: 10px; font-weight: 600; }
+.chm-plan-text { color: var(--dsw-alias-label-primary); }
+.chm-plan-payback { font-variant-numeric: tabular-nums; }
+.chm-plan-edit { margin-top: 10px; }
 .chm-today-cost { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .chm-today-cost small { font-size: 10px; color: var(--dsw-alias-label-secondary); }
 .chm-today-cost strong { font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-primary); }
 .chm-today-cost.is-rail strong { font-size: 10px; }
+.chm-today-cost { flex-wrap: wrap; }
+.chm-today-plan { display: inline-flex; align-items: baseline; gap: 3px; white-space: nowrap; }
+.chm-today-plan small { font-size: 10px; color: var(--dsw-alias-label-secondary); }
+.chm-today-plan strong { font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.chm-today-cost.is-rail .chm-today-plan small { display: none; }
 .chm-usage-title { font-weight: 600; color: var(--dsw-alias-label-primary); white-space: nowrap; }
 .chm-usage-main strong { color: var(--dsw-alias-label-primary); font-weight: 600; font-variant-numeric: tabular-nums; }
 .chm-usage-tag { font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary); }
@@ -2845,25 +3152,47 @@ window.__ModuleLoader__.load({
      * Sidebar foot: today's consumption at a glance
      * ------------------------------------------------------------------ */
     function TodayCostFooter({ wide = true }) {
-      const [usage, setUsage] = useState(null)
+      const [data, setData] = useState(null)
       useEffect(() => {
         let alive = true
         const load = () => {
-          api('usage', {}).then(value => { if (alive) setUsage(value) }).catch(() => {})
+          api('usage', {}).then(value => { if (alive) setData(value) }).catch(() => {})
         }
         load()
         const timer = setInterval(load, 60_000)
         return () => { alive = false; clearInterval(timer) }
       }, [])
-      if (!usage || usage.available !== true) return null
-      let total = 0
-      for (const entry of Object.values(usage.byProvider || {})) total += Number(entry.cost) || 0
-      if (!(total > 0)) return null
-      const money = formatUsageMoney(total, usage)
-      const title = `${translate('usageDetailTitle')} ${money}`
-      return h('span', { className: `chm-today-cost${wide ? '' : ' is-rail'}`, title, 'aria-label': title },
-        wide ? h('small', null, translate('usageToday')) : null,
-        h('strong', null, money),
+      if (!data || !data.usage || data.usage.available !== true) return null
+      const usage = data.usage
+      const plans = data.plans || {}
+      const names = data.names || {}
+      const rows = []
+      for (const [provider, plan] of Object.entries(plans)) {
+        const entry = usage.byProvider?.[provider]
+        const member = memberPriceOf(entry, null, usage, plan)
+        if (!member) continue
+        rows.push({ provider, name: names[provider] || provider, amount: member.amount })
+      }
+      if (rows.length === 0) {
+        let total = 0
+        for (const entry of Object.values(usage.byProvider || {})) total += Number(entry.cost) || 0
+        if (!(total > 0)) return null
+        const money = formatUsageMoney(total, usage)
+        const title = `${translate('usageDetailTitle')} ${money}`
+        return h('span', { className: `chm-today-cost${wide ? '' : ' is-rail'}`, title, 'aria-label': title },
+          wide ? h('small', null, translate('usageToday')) : null,
+          h('strong', null, money),
+        )
+      }
+      return h('span', { className: `chm-today-cost${wide ? '' : ' is-rail'}` },
+        rows.map(row => {
+          const money = formatUsageMoney(row.amount, usage)
+          const title = `${row.name} · ${translate('usageToday')} ${money}`
+          return h('span', { key: row.provider, className: 'chm-today-plan', title, 'aria-label': title },
+            h('small', null, row.name),
+            h('strong', null, money),
+          )
+        }),
       )
     }
 

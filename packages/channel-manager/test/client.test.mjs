@@ -92,3 +92,32 @@ test('memberPriceOf applies the Ollama plan discount to the list price', async (
   // No list cost -> nothing to discount.
   assert.equal(plugin.memberPriceOf({ cost: 0, calls: 1 }, quota, usage), null)
 })
+
+test('memberPriceOf uses a manually recorded plan: fee ÷ allowance, or the fee spread over the month', async () => {
+  let captured
+  globalThis.window = { __ModuleLoader__: { load(entry) { captured = entry } } }
+  await import('../client.js?test=' + Date.now())
+  const React = {
+    createElement() {}, Fragment: Symbol('Fragment'),
+    useState() {}, useEffect() {}, useMemo() {}, useCallback() {}, useRef() {},
+  }
+  const plugin = captured.factory(() => React)
+  const usage = { currency: 'CNY', symbol: '¥', rates: { USD: 1, CNY: 6.7038 }, day: '2026-12-20' }
+  const entry = { cost: 30, calls: 1 }
+
+  const withAllowance = plugin.memberPriceOf(entry, null, usage, { tier: 'Pro', fee: 20, currency: 'USD', allowance: 60 })
+  assert.equal(withAllowance.source, 'plan')
+  assert.ok(Math.abs(withAllowance.discount - 20 / 60) < 1e-9)
+  assert.ok(Math.abs(withAllowance.amount - 10) < 1e-9)
+
+  // CNY plan, no allowance: December has 31 days → 31 / 31 = ¥1.
+  const daily = plugin.memberPriceOf(entry, null, usage, { tier: 'X', fee: 31, currency: 'CNY', allowance: null })
+  assert.equal(daily.source, 'plan-daily')
+  assert.ok(Math.abs(daily.amount - 1) < 1e-9)
+
+  // Without a plan the old Ollama allowance → fee fallback still applies.
+  const quota = { status: 'ok', windows: [{ unit: 'currency', remaining: 56.68656, allowance: 60, currency: 'USD' }] }
+  const fallback = plugin.memberPriceOf(entry, quota, usage)
+  assert.equal(fallback.source, 'quota')
+  assert.ok(Math.abs(fallback.amount - 10) < 1e-9)
+})

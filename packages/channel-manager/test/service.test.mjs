@@ -516,3 +516,35 @@ test('store persists tests and removes them with a provider', async () => {
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('membership plans can be recorded per channel and cleared', async () => {
+  await withManager(async ({ manager }) => {
+    const saved = await manager.savePlan({ provider: 'alpha', tier: 'Pro', fee: 20, currency: 'USD', allowance: 60 })
+    assert.equal(saved.provider, 'alpha')
+    assert.equal(saved.plan.tier, 'Pro')
+    assert.equal(saved.plan.fee, 20)
+    assert.equal(saved.plan.currency, 'USD')
+    assert.equal(saved.plan.allowance, 60)
+    let snapshot = await manager.state()
+    assert.equal(snapshot.plans.alpha.tier, 'Pro')
+    assert.equal(snapshot.plans.alpha.allowance, 60)
+
+    // Allowance is optional; fee must be positive and the channel must exist.
+    await manager.savePlan({ provider: 'beta', tier: 'Team', fee: 8, currency: 'CNY', allowance: null })
+    snapshot = await manager.state()
+    assert.equal(snapshot.plans.beta.allowance, null)
+    assert.equal(snapshot.plans.beta.currency, 'CNY')
+    await assert.rejects(() => manager.savePlan({ provider: 'alpha', fee: 0 }), /会员费必须是正数/)
+    await assert.rejects(() => manager.savePlan({ provider: 'alpha', fee: 5, allowance: -1 }), /每月额度必须是正数/)
+    await assert.rejects(() => manager.savePlan({ provider: 'missing-channel', fee: 5 }), /找不到渠道/)
+
+    const cleared = await manager.clearPlan({ provider: 'alpha' })
+    assert.equal(cleared.plan, null)
+    snapshot = await manager.state()
+    assert.equal(snapshot.plans.alpha, undefined)
+    assert.equal(snapshot.plans.beta.tier, 'Team')
+  }, {
+    alpha: { displayName: 'Alpha', apiKeyEnv: 'ALPHA_KEY', models: [{ id: 'm1', name: 'Model One' }] },
+    beta: { displayName: 'Beta', models: [{ id: 'm2', name: 'Model Two' }] },
+  })
+})

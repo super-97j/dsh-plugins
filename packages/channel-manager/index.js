@@ -104,8 +104,29 @@ export function apply(ctx, config = {}) {
           case 'state':
             result = await manager.state({ freshUsage: input.fresh === true })
             break
-          case 'usage':
-            result = await manager.usage({ fresh: input.fresh === true })
+          case 'usage': {
+            const usage = await manager.usage({ fresh: input.fresh === true })
+            let plans = {}
+            try {
+              plans = (await store.read()).plans || {}
+            } catch {
+              plans = {}
+            }
+            const names = {}
+            try {
+              const current = await manager.state({ freshUsage: false })
+              for (const channel of current.channels || []) names[channel.id] = channel.name
+            } catch {
+              // names are only labels; provider ids work as a fallback
+            }
+            result = { usage, plans, names }
+            break
+          }
+          case 'savePlan':
+            result = await manager.savePlan(input)
+            break
+          case 'clearPlan':
+            result = await manager.clearPlan(input)
             break
           case 'quotas':
             result = await manager.quotas({ force: input.force === true })
@@ -172,6 +193,7 @@ export function apply(ctx, config = {}) {
         default: current.default,
         channels: current.channels.map(channelSummary),
         tests: current.tests,
+        plans: current.plans ?? {},
         usage: current.usage ?? null,
         quotas: quotaSnapshot ? {
           at: quotaSnapshot.at,
@@ -190,7 +212,7 @@ export function apply(ctx, config = {}) {
       properties: {
         action: {
           type: 'string',
-          enum: ['test', 'set_default', 'save_channel', 'delete_channel', 'refresh_quotas', 'save_manual_quota', 'clear_manual_quota', 'reorder_channels'],
+          enum: ['test', 'set_default', 'save_channel', 'delete_channel', 'refresh_quotas', 'save_manual_quota', 'clear_manual_quota', 'reorder_channels', 'save_plan', 'clear_plan'],
           description: '要执行的操作。',
         },
         provider: { type: 'string', description: '渠道（provider）标识；save_channel 时可由 channel.provider 提供。' },
@@ -199,6 +221,11 @@ export function apply(ctx, config = {}) {
         channel: {
           type: 'object',
           description: 'save_channel 的渠道定义：{mode:"create"|"edit", provider, displayName, api, baseURL, apiKeyEnv, models:[{id,name,contextWindow,maxTokens}]}。不要包含 API Key。',
+          additionalProperties: true,
+        },
+        plan: {
+          type: 'object',
+          description: 'save_plan 的会员套餐：{tier, fee, currency:"USD"|"CNY", allowance?}。fee 是月费；allowance 是每月额度（选填，用于把原价折算成会员价）。',
           additionalProperties: true,
         },
         quota: {
@@ -272,6 +299,15 @@ export function apply(ctx, config = {}) {
         case 'reorder_channels': {
           const result = await manager.setOrder({ order: args.order })
           return JSON.stringify({ order: result.order })
+        }
+        case 'save_plan': {
+          const plan = isRecord(args.plan) ? args.plan : {}
+          const result = await manager.savePlan({ provider: args.provider, ...plan })
+          return JSON.stringify({ provider: result.provider, plan: result.plan })
+        }
+        case 'clear_plan': {
+          const result = await manager.clearPlan({ provider: args.provider })
+          return JSON.stringify({ provider: result.provider, plan: null })
         }
         default:
           throw new Error('未知的操作')

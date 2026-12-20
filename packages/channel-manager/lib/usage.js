@@ -111,15 +111,13 @@ export function sessionsRoot() {
 }
 
 /**
- * Aggregate one Session log's assistant usage for [dayStart, dayEnd).
+ * Aggregate one Session log's assistant usage by local day and provider.
  *
  * @param {string} text - decompressed JSONL events of one Session.
- * @param {number} dayStart - inclusive day start (epoch ms).
- * @param {number} dayEnd - exclusive day end.
- * @returns {Record<string, { calls: number, input: number, output: number, cacheRead: number, cacheWrite: number, usd: number }>}
+ * @returns {Record<string, Record<string, { calls: number, input: number, output: number, cacheRead: number, cacheWrite: number, usd: number }>>}
  */
-export function aggregateSessionText(text, dayStart, dayEnd) {
-  const out = {}
+export function aggregateSessionText(text) {
+  const days = {}
   let provider = null
   let model = null
   for (const line of text.split('\n')) {
@@ -135,15 +133,17 @@ export function aggregateSessionText(text, dayStart, dayEnd) {
     }
     if (event.type !== 'assistant/message' || provider === null) continue
     const time = Number(event.time)
-    if (!(time >= dayStart && time < dayEnd)) continue
+    if (!Number.isFinite(time)) continue
     const usage = event.data?.usage
     if (usage === null || typeof usage !== 'object') continue
     const input = Number(usage.inputTokens) || 0
     const output = Number(usage.outputTokens) || 0
     const cacheRead = Number(usage.cacheReadTokens) || 0
     const cacheWrite = Number(usage.cacheWriteTokens) || 0
-    let entry = out[provider]
-    if (entry === undefined) entry = out[provider] = { calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, usd: 0 }
+    const day = dayKeyOf(time)
+    const byProvider = days[day] ??= {}
+    let entry = byProvider[provider]
+    if (entry === undefined) entry = byProvider[provider] = { calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, usd: 0 }
     entry.calls += 1
     entry.input += input
     entry.output += output
@@ -154,29 +154,28 @@ export function aggregateSessionText(text, dayStart, dayEnd) {
       entry.usd += (cacheRead * price.cacheHit + input * price.cacheMiss + cacheWrite * price.cacheWrite + output * price.output) / 1e6
     }
   }
-  return out
+  return days
 }
 
 /* Per-file cache: unchanged logs are not re-read on every refresh. */
 const fileCache = new Map()
 
-function readSessionFile(file, dayStart, dayEnd, stat) {
+function readSessionFile(file, stat) {
   const cached = fileCache.get(file)
-  if (cached !== undefined && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size
-    && cached.dayStart === dayStart) {
-    return cached.usage
+  if (cached !== undefined && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    return cached.days
   }
-  let usage = {}
+  let days = {}
   try {
     const buf = fs.readFileSync(file)
     // Route state (request/header) lives across frames, so fold the whole
     // session text in order instead of frame by frame.
-    usage = aggregateSessionText(decompressFrames(buf).join(''), dayStart, dayEnd)
+    days = aggregateSessionText(decompressFrames(buf).join(''))
   } catch {
-    usage = {}
+    days = {}
   }
-  fileCache.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, dayStart, usage })
-  return usage
+  fileCache.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, days })
+  return days
 }
 
 /** Walk the sessions directory and return Session log files touched since `sinceMs`. */
@@ -199,29 +198,20 @@ function sessionFiles(root, sinceMs) {
   return files
 }
 
-/**
- * Today's usage per provider, computed from the Session logs.
- *
- * @param {{ dayKey: string, root?: string }} options
- * @returns {Record<string, { cost: number, apiCost: number, calls: number, input: number, output: number, cacheRead: number, cacheWrite: number, tokens: number }>}
- */
-export function computeDayUsage({ dayKey, root = sessionsRoot() }) {
-  const dayStart = new Date(`${dayKey}T00:00:00`).getTime()
-  if (!Number.isFinite(dayStart)) return {}
-  const dayEnd = dayStart + DAY_MS
-  const byProvider = {}
-  for (const { file, stat } of sessionFiles(root, dayStart)) {
-    const part = readSessionFile(file, dayStart, dayEnd, stat)
-    for (const [provider, row] of Object.entries(part)) {
-      const into = byProvider[provider] ??= { usd: 0, calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
-      into.usd += row.usd
-      into.calls += row.calls
-      into.input += row.input
-      into.output += row.output
-      into.cacheRead += row.cacheRead
-      into.cacheWrite += row.cacheWrite
-    }
-  }
+function emptyTotals() {
+  return { usd: 0, calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+}
+
+function addRow(into, row) {
+  into.usd += row.usd
+  into.calls += row.calls
+  into.input += row.input
+  into.output += row.output
+  into.cacheRead += row.cacheRead
+  into.cacheWrite += row.cacheWrite
+}
+
+function finalize(byProvider) {
   const out = {}
   for (const [provider, row] of Object.entries(byProvider)) {
     const costCny = row.usd * USD_CNY
@@ -237,4 +227,47 @@ export function computeDayUsage({ dayKey, root = sessionsRoot() }) {
     }
   }
   return out
+}
+
+/**
+ * Today's usage per provider, computed from the Session logs.
+ *
+ * @param {{ dayKey: string, root?: string }} options
+ * @returns {Record<string, { cost: number, apiCost: number, calls: number, input: number, output: number, cacheRead: number, cacheWrite: number, tokens: number }>}
+ */
+export function computeDayUsage({ dayKey, root = sessionsRoot() }) {
+  const dayStart = new Date(`${dayKey}T00:00:00`).getTime()
+  if (!Number.isFinite(dayStart)) return {}
+  const totals = {}
+  for (const { file, stat } of sessionFiles(root, dayStart)) {
+    const days = readSessionFile(file, stat)
+    const part = days[dayKey]
+    if (part === undefined) continue
+    for (const [provider, row] of Object.entries(part)) {
+      addRow(totals[provider] ??= emptyTotals(), row)
+    }
+  }
+  return finalize(totals)
+}
+
+/**
+ * Month-to-date usage per provider (used for the "has this plan paid for
+ * itself yet" comparison). Cached per file, so only changed logs are re-read.
+ *
+ * @param {{ monthKey: string, root?: string }} options - monthKey is YYYY-MM.
+ */
+export function computeMonthUsage({ monthKey, root = sessionsRoot() }) {
+  const monthStart = new Date(`${monthKey}-01T00:00:00`).getTime()
+  if (!Number.isFinite(monthStart)) return {}
+  const totals = {}
+  for (const { file, stat } of sessionFiles(root, monthStart)) {
+    const days = readSessionFile(file, stat)
+    for (const [dayKey, part] of Object.entries(days)) {
+      if (!dayKey.startsWith(`${monthKey}-`)) continue
+      for (const [provider, row] of Object.entries(part)) {
+        addRow(totals[provider] ??= emptyTotals(), row)
+      }
+    }
+  }
+  return finalize(totals)
 }

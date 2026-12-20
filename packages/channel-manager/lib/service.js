@@ -7,7 +7,7 @@ import {
   queryOllamaCloudQuota,
   queryOpenCodeGoQuota,
 } from './quotas.js'
-import { computeDayUsage, dayKeyOf, USD_CNY } from './usage.js'
+import { computeDayUsage, computeMonthUsage, dayKeyOf, USD_CNY } from './usage.js'
 import {
   ChannelError,
   buildNextProvider,
@@ -230,7 +230,14 @@ export function createChannelManager(ctx, { store, config = {} } = {}) {
     if (!fresh && usageCache.value && now - usageCache.at < 15_000) return usageCache.value
     try {
       const day = dayKeyOf(now)
+      const monthKey = day.slice(0, 7)
       const byProvider = computeDayUsage({ dayKey: day })
+      let monthByProvider = {}
+      try {
+        monthByProvider = computeMonthUsage({ monthKey })
+      } catch {
+        monthByProvider = {}
+      }
       const value = {
         available: true,
         day,
@@ -238,6 +245,7 @@ export function createChannelManager(ctx, { store, config = {} } = {}) {
         symbol: '¥',
         rates: { USD: 1, CNY: USD_CNY },
         byProvider,
+        month: { key: monthKey, byProvider: monthByProvider },
       }
       usageCache = { at: now, value }
       return value
@@ -360,11 +368,13 @@ export function createChannelManager(ctx, { store, config = {} } = {}) {
 
     let tests = []
     let order = []
+    let plans = {}
     if (store?.read) {
       try {
         const stored = await store.read()
         tests = stored.tests
         order = Array.isArray(stored.order) ? stored.order : []
+        plans = isRecord(stored.plans) ? stored.plans : {}
       } catch {
         tests = []
       }
@@ -393,6 +403,7 @@ export function createChannelManager(ctx, { store, config = {} } = {}) {
       default: defaultSelection,
       channels,
       tests,
+      plans,
       usage: await usageSummary({ fresh: freshUsage }),
       meta: {
         llmAvailable: Boolean(llm),
@@ -556,6 +567,39 @@ export function createChannelManager(ctx, { store, config = {} } = {}) {
     await store.removeManualQuota(provider)
     invalidateQuotaCache()
     return { provider, manual: null }
+  }
+
+  /**
+   * Record (or replace) the membership plan of one channel: tier name,
+   * monthly fee, currency and the included monthly usage when known.
+   */
+  async function savePlan(input) {
+    if (!isRecord(input)) throw new ChannelError('请求格式无效')
+    const provider = validateProviderId(input.provider)
+    if (!store?.setPlan) throw new ChannelError('状态存储不可用', 503)
+    const current = await state()
+    if (!current.channels.some(channel => channel.id === provider)) {
+      throw new ChannelError(`找不到渠道「${provider}」`, 404)
+    }
+    const fee = Number(input.fee)
+    if (!Number.isFinite(fee) || fee <= 0 || fee > 1e7) throw new ChannelError('会员费必须是正数')
+    const currency = input.currency === 'CNY' ? 'CNY' : 'USD'
+    let allowance = null
+    if (input.allowance !== null && input.allowance !== undefined && input.allowance !== '') {
+      allowance = Number(input.allowance)
+      if (!Number.isFinite(allowance) || allowance <= 0 || allowance > 1e9) throw new ChannelError('每月额度必须是正数')
+    }
+    const tier = typeof input.tier === 'string' ? cleanLabel(input.tier, 80) : ''
+    const plan = await store.setPlan(provider, { tier, fee, currency, allowance, updatedAt: Date.now() })
+    return { provider, plan }
+  }
+
+  async function clearPlan(input) {
+    if (!isRecord(input)) throw new ChannelError('请求格式无效')
+    const provider = validateProviderId(input.provider)
+    if (!store?.removePlan) throw new ChannelError('状态存储不可用', 503)
+    await store.removePlan(provider)
+    return { provider, plan: null }
   }
 
   /** Persist the channel list order (array of provider ids). */
@@ -934,6 +978,8 @@ export function createChannelManager(ctx, { store, config = {} } = {}) {
     state,
     quotas,
     usage: usageSummary,
+    savePlan,
+    clearPlan,
     saveManualQuota,
     clearManualQuota,
     setOrder,
