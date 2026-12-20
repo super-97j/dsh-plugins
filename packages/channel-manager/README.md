@@ -34,8 +34,8 @@ dsh plugin --profile <profile> add dsh-channel-manager
 - **对话费用（按原价）**：抄回原 dsh-cost-meter 的「每次对话花了多少钱」——
   - 每条助手回复下方（turnTail 插槽）显示 **本轮原价 ¥X**，点击可展开：调用次数、输入 / 缓存读 / 缓存写 / 输出 tokens、按供应商 + 模型的费用明细
   - 输入框下方（composer dock）显示 **本会话原价 ¥X**（整个会话所有轮次的原价合计）
-  - 左侧会话列表每一行显示该会话的**累计原价 ¥X**（悬停条与会话悬停卡片里也有；悬停卡片附带输入 / 缓存 / 输出 tokens）
-  - 口径都是**原价**：DeepSeek 系列按 DeepSeek 官方价（峰谷计价），非 DeepSeek 模型用内置价目表；**不含会员套餐折算**。会话费用由 Host 的 `channelManagerSessionCost` 会话投影（本轮/本会话）和会话日志扫描（侧栏列表）计算，浏览器不重放事件。
+  - 口径都是**原价**：DeepSeek 系列按 DeepSeek 官方价（峰谷计价），非 DeepSeek 模型用内置价目表；**不含会员套餐折算**。会话费用由 Host 的 `channelManagerSessionCost` 会话投影（本轮/本会话）计算，浏览器不重放事件。
+  - 左侧工作区会话列表不显示费用（按用户要求不展示）。
 - 在渠道卡片里展示**剩余额度**：
   - **MiniMax M Plan**：官方额度接口，5 小时窗口（不适用时显示不限量）与每周窗口剩余百分比、重置时间
   - **OpenCode Go**：官方 `/inference/go/v1/usage`，5 小时 / 每周 / 每月剩余百分比、重置时间

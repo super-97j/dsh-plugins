@@ -1,7 +1,6 @@
 import { createChannelManager } from './lib/service.js'
 import { createChannelStore, resolveDataDir } from './lib/store.js'
 import { ChannelError, errorMessage, isRecord, redactSecrets, truncate } from './lib/util.js'
-import { computeSessionUsages } from './lib/usage.js'
 import { sessionCostProjection } from './lib/session-cost.js'
 
 export const inject = ['webServer', 'tools', 'sessionProjections']
@@ -135,13 +134,6 @@ export function apply(ctx, config = {}) {
               balance = null
             }
             result = { usage, plans, names, order, balance }
-            break
-          }
-          case 'sessionCosts': {
-            const ids = Array.isArray(input.sessionIds)
-              ? input.sessionIds.filter(id => typeof id === 'string' && id.length > 0 && id.length <= 512).slice(0, 200)
-              : []
-            result = { costs: computeSessionUsages(ids) }
             break
           }
           case 'savePlan':

@@ -46,9 +46,6 @@ test('client bundle registers the sidebar panel and localized dictionaries', asy
     'sidebar.footer.action:channel-manager-today',
     'conversation.chat.turnTail:channel-manager-turn-cost',
     'conversation.composer.dock:channel-manager-session-cost',
-    'sidebar.session.row.trailing:channel-manager-session-cost',
-    'sidebar.workspaces.session.row.action:channel-manager-session-cost',
-    'sidebar.session.row.hover:channel-manager-session-cost',
   ])
 
   const zh = new Set(Object.keys(dictionaries.channelManager.zh))

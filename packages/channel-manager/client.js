@@ -85,8 +85,6 @@ window.__ModuleLoader__.load({
       costCacheWrite: '缓存写',
       costOutput: '输出',
       costUnpriced: '有 {n} 次调用没有价格数据，未计入金额',
-      rowCostTitle: '本会话累计原价 {cost} · {calls} 次调用',
-      rowCostDetail: '累计原价 {cost} · 输入 {input} · 缓存 {cache} · 输出 {output}',
       usageDetailTitle: '今日用量',
       usageCalls: '{n} 次调用',
       usageInput: '输入',
@@ -345,8 +343,6 @@ window.__ModuleLoader__.load({
       costCacheWrite: 'Cache write',
       costOutput: 'Output',
       costUnpriced: '{n} calls had no price data and are not included in the amount',
-      rowCostTitle: 'Session total at list price {cost} · {calls} calls',
-      rowCostDetail: 'Total at list price {cost} · input {input} · cache {cache} · output {output}',
       usageDetailTitle: 'Today’s usage',
       usageCalls: '{n} calls',
       usageInput: 'in',
@@ -3256,8 +3252,6 @@ window.__ModuleLoader__.load({
 .chm-today-cost { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .chm-today-cost strong { font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-primary); }
 .chm-today-cost.is-rail strong { font-size: 10px; }
-.chm-row-cost { flex: none; order: -1; font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.chm-row-cost-detail { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
 .chm-turn-cost { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; max-width: 100%; margin-top: -8px; }
 .chm-turn-cost-trigger { display: inline-flex; align-items: center; gap: 4px; height: calc(28px + var(--dsh-content-font-delta, 0px)); min-width: 0; padding: 4px 6px; border: none; border-radius: var(--dsw-radius-sm); background: transparent; color: var(--dsw-alias-label-tertiary); font-family: inherit; font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px); line-height: calc(24px + var(--dsh-content-font-delta, 0px)); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
 @media (hover: hover) { .chm-turn-cost-trigger:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); } }
@@ -3541,94 +3535,6 @@ window.__ModuleLoader__.load({
       return String(Math.round(n))
     }
 
-    /** Per-session list amounts for the sidebar rows (batched HTTP lookups). */
-    const sessionCostCache = new Map()
-    const sessionCostPending = new Set()
-    const sessionCostListeners = new Set()
-    let sessionCostTimer = null
-    let sessionCostBusy = false
-    const SESSION_COST_TTL_MS = 25_000
-
-    function notifySessionCost() {
-      for (const listener of [...sessionCostListeners]) {
-        try { listener() } catch { /* a broken subscriber must not stop the rest */ }
-      }
-    }
-
-    async function flushSessionCosts() {
-      sessionCostTimer = null
-      if (sessionCostBusy || sessionCostPending.size === 0) return
-      const ids = [...sessionCostPending].slice(0, 200)
-      sessionCostPending.clear()
-      sessionCostBusy = true
-      try {
-        const result = await api('sessionCosts', { sessionIds: ids })
-        const costs = result?.costs || {}
-        const at = Date.now()
-        for (const id of ids) sessionCostCache.set(id, { at, value: costs[id] ?? null })
-        notifySessionCost()
-      } catch {
-        // Leave the cache untouched; the next interval retries.
-      } finally {
-        sessionCostBusy = false
-        if (sessionCostPending.size > 0) scheduleSessionCostFlush()
-      }
-    }
-
-    function scheduleSessionCostFlush() {
-      if (sessionCostTimer !== null) return
-      sessionCostTimer = setTimeout(() => { void flushSessionCosts() }, 40)
-    }
-
-    function requestSessionCost(sessionId) {
-      if (typeof sessionId !== 'string' || sessionId === '') return
-      const hit = sessionCostCache.get(sessionId)
-      if (hit && Date.now() - hit.at < SESSION_COST_TTL_MS) return
-      sessionCostPending.add(sessionId)
-      scheduleSessionCostFlush()
-    }
-
-    function useSessionCost(sessionId) {
-      const [entry, setEntry] = useState(() => sessionCostCache.get(sessionId) || null)
-      useEffect(() => {
-        let alive = true
-        const update = () => { if (alive) setEntry(sessionCostCache.get(sessionId) || null) }
-        sessionCostListeners.add(update)
-        update()
-        requestSessionCost(sessionId)
-        const timer = setInterval(() => requestSessionCost(sessionId), 30_000)
-        return () => {
-          alive = false
-          clearInterval(timer)
-          sessionCostListeners.delete(update)
-        }
-      }, [sessionId])
-      return entry && entry.value ? entry.value : null
-    }
-
-    /** Price shown in each sidebar conversation row (resting + hover strip). */
-    function SessionListCost({ sessionId }) {
-      const value = useSessionCost(sessionId)
-      if (!value) return null
-      const costText = formatCostCny(value.cost)
-      const tip = translate('rowCostTitle', { cost: costText, calls: value.calls })
-      return h('span', { className: 'chm-row-cost', title: tip, 'aria-label': tip }, costText)
-    }
-
-    /** Detailed line inside the sidebar row hover card. */
-    function SessionHoverCost({ sessionId }) {
-      const value = useSessionCost(sessionId)
-      if (!value) return null
-      const costText = formatCostCny(value.cost)
-      const text = translate('rowCostDetail', {
-        cost: costText,
-        input: formatTokenCount(value.input),
-        cache: formatTokenCount((Number(value.cacheRead) || 0) + (Number(value.cacheWrite) || 0)),
-        output: formatTokenCount(value.output),
-      })
-      return h('div', { className: 'chm-row-cost-detail' }, text)
-    }
-
     const selectCostView = value => value ?? null
 
     /** Small ¥ coin glyph, drawn in the same line-icon style as the host's pills. */
@@ -3794,23 +3700,6 @@ window.__ModuleLoader__.load({
           order: 2,
         }, SessionCostPill))
 
-        ctx.slots.inject('sidebar.session.row.trailing', () => ctx.slots.register({
-          name: 'sidebar.session.row.trailing',
-          id: 'channel-manager-session-cost',
-          order: 10,
-        }, SessionListCost))
-
-        ctx.slots.inject('sidebar.workspaces.session.row.action', () => ctx.slots.register({
-          name: 'sidebar.workspaces.session.row.action',
-          id: 'channel-manager-session-cost',
-          order: 10,
-        }, SessionListCost))
-
-        ctx.slots.inject('sidebar.session.row.hover', () => ctx.slots.register({
-          name: 'sidebar.session.row.hover',
-          id: 'channel-manager-session-cost',
-          order: 10,
-        }, SessionHoverCost))
       },
     }
   },
