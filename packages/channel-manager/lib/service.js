@@ -7,6 +7,7 @@ import {
   queryOllamaCloudQuota,
   queryOpenCodeGoQuota,
 } from './quotas.js'
+import { computeDayUsage, dayKeyOf, USD_CNY } from './usage.js'
 import {
   ChannelError,
   buildNextProvider,
@@ -219,64 +220,23 @@ export function createChannelManager(ctx, { store, config = {} } = {}) {
   }
 
   /**
-   * Today's consumption per provider, derived from the cost-meter ledger when
-   * that plugin is mounted. Values are in the ledger's display currency.
-   * Returns a safe empty snapshot when cost-meter is absent.
+   * Today's consumption per provider, computed from the Session logs by this
+   * plugin itself (see lib/usage.js): DeepSeek models at DeepSeek's official
+   * list price with peak/off-peak, plus a small table for the other models
+   * this profile routes to. Amounts are in CNY.
    */
   async function usageSummary({ fresh = false } = {}) {
     const now = Date.now()
     if (!fresh && usageCache.value && now - usageCache.at < 15_000) return usageCache.value
-    const meter = ctx.get('costMeter')
-    if (!meter || (typeof meter.getLocalState !== 'function' && typeof meter.getState !== 'function')) {
-      const value = emptyUsage()
-      usageCache = { at: now, value }
-      return value
-    }
     try {
-      const snapshot = await withTimeout(Promise.resolve(
-        typeof meter.getLocalState === 'function' ? meter.getLocalState() : meter.getState(),
-      ), 4000, null)
-      if (!isRecord(snapshot)) throw new Error('cost meter unavailable')
-      const config = isRecord(snapshot.config) ? snapshot.config : {}
-      const currency = typeof config.currency === 'string' && config.currency
-        ? config.currency.toUpperCase()
-        : 'CNY'
-      const symbol = typeof config.symbol === 'string' && config.symbol
-        ? config.symbol
-        : currency === 'CNY' ? '¥' : currency === 'USD' ? '$' : currency
-      const costField = currency === 'CNY' ? 'costCny' : currency === 'EUR' ? 'costEur' : 'cost'
-      const apiField = currency === 'CNY' ? 'apiCostCny' : currency === 'EUR' ? 'apiCostEur' : 'apiCost'
-      // USD→display-currency rates (the ledger keeps USD, the UI shows `currency`).
-      const rates = isRecord(config.fxRates) ? config.fxRates : {}
-      const byProvider = {}
-      const source = isRecord(snapshot.today?.byProviderModel) ? snapshot.today.byProviderModel : {}
-      const num = value => (Number.isFinite(Number(value)) ? Number(value) : 0)
-      for (const [key, bucket] of Object.entries(source)) {
-        if (!isRecord(bucket)) continue
-        const sep = key.indexOf(':')
-        const provider = sep > 0 ? key.slice(0, sep) : key
-        if (!provider) continue
-        const entry = byProvider[provider] || {
-          cost: 0, apiCost: 0, calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, tokens: 0,
-        }
-        entry.cost += num(bucket[costField] ?? bucket.cost)
-        entry.apiCost += num(bucket[apiField] ?? bucket.apiCost)
-        entry.calls += num(bucket.calls)
-        entry.input += num(bucket.input)
-        entry.output += num(bucket.output)
-        entry.cacheRead += num(bucket.cacheRead)
-        entry.cacheWrite += num(bucket.cacheWrite)
-        byProvider[provider] = entry
-      }
-      for (const entry of Object.values(byProvider)) {
-        entry.tokens = entry.input + entry.output + entry.cacheRead + entry.cacheWrite
-      }
+      const day = dayKeyOf(now)
+      const byProvider = computeDayUsage({ dayKey: day })
       const value = {
         available: true,
-        day: typeof snapshot.meta?.dayKey === 'string' ? snapshot.meta.dayKey : null,
-        currency,
-        symbol,
-        rates,
+        day,
+        currency: 'CNY',
+        symbol: '¥',
+        rates: { USD: 1, CNY: USD_CNY },
         byProvider,
       }
       usageCache = { at: now, value }
@@ -973,6 +933,7 @@ export function createChannelManager(ctx, { store, config = {} } = {}) {
   return {
     state,
     quotas,
+    usage: usageSummary,
     saveManualQuota,
     clearManualQuota,
     setOrder,

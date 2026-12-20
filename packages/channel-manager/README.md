@@ -16,12 +16,13 @@ dsh plugin --profile <profile> add dsh-channel-manager
 
 - 汇总当前已注册的路由，以及 `llm-pi-ai` 里配置的自定义渠道
 - 查看渠道的模型、协议、Base URL、密钥引用、密钥是否已配置（只显示来源与脱敏预览，从不显示完整密钥）
-- 展示**今日用量**（来自 `dsh-cost-meter` 的费用账本，`state.usage`）：
+- 展示**今日用量**（插件自己读本机会话日志统计，`state.usage`）：
   - 左侧列表每行：今日消耗金额（当前显示币种，如 ¥746.81）、今日 tokens（如 66.3M tokens）、最紧张的额度摘要；有会员价时主数字显示「折算后」，下面再跟一行「折算前」
   - 右侧详情：今日用量 = **折算前**（原价：DeepSeek 官方价，按官方峰谷时段计价）· **折算后**（会员价）· tokens · 调用次数，以及输入 / 输出 / 缓存的 token 明细
   - **折算后（会员价）** = 折算前 × 会员折扣，折扣 = 月费 ÷ 每月额度。只有额度接口给出美元额度、且套餐月费已知的渠道才算得出：Ollama Cloud 的额度 $60 → Pro $20/月（1/3 价）、$300 → Max $100/月、$1000 → Team $500/月。其余渠道只显示折算前
-  - 账本没有价格的模型（如 nexus / ollama 上的 DeepSeek 模型）在 cost-meter 的 `priceOverrides` 里映射到了 DeepSeek 官方价目 `deepseek-v4.1-flash`，并用 cost-meter 的「重算历史」按官方峰谷价重算过；新调用也会按这个价格记账
-  - 订阅渠道（如 MiniMax、OpenCode Go）没有月费数据时只显示账本按刊例价折算的等值金额，不是当月实付；未安装 cost-meter 时自动隐藏用量信息
+  - 统计口径：扫 `~/.dsh/sessions` 里今天的会话日志（zstd JSONL），按 `assistant/message` 上报的 usage 汇总；DeepSeek 系列模型按 DeepSeek 官方价目（谷时基准、峰时 ×2，周末与法定节假日全天谷时）计价，非 DeepSeek 模型用内置的小价格表（gpt-6.3-astra、minimax-m4）。数据按文件 mtime 缓存，只重读有变化的会话。
+  - 现在不依赖 `dsh-cost-meter`（该插件已卸载）；额度卡片本来就是本插件自己查询的，不受影响。
+  - 订阅渠道（如 MiniMax、OpenCode Go）没有月费数据时只显示按刊例价算出的金额，不是当月实付
   - 每日数据随「刷新」重新读取账本；测速成功后也会刷新
 - 在渠道卡片里展示**剩余额度**：
   - **MiniMax M Plan**：官方额度接口，5 小时窗口（不适用时显示不限量）与每周窗口剩余百分比、重置时间
@@ -64,7 +65,7 @@ dsh plugin --profile <profile> add dsh-channel-manager
   - 千问/百炼的 Token Plan 额度接口需要控制台登录、百炼 CLI 或阿里云 AccessKey，**`sk-sp-` 模型 Key 本身不能查询额度**，因此当前版本不自动查询，只能手动记录；阿里云账户余额等也不在自动查询范围内。
   - fxapi 是 new-api 中转，额度用 `/api/usage/token/`（用户额度）和 `/v1/dashboard/billing/usage`（已用金额）换算成 USD；不同中转站可能改过 quota-per-unit，换算优先用该站自己的已用金额反推，拿不到时按 new-api 默认 500000 quota = $1。
   - Nexus（Fireworks）没有公开的余额接口：控制面 API 只有 `GET /v1/accounts` 与 `GET /v1/accounts/{id}/billing/summary`（近 30 天消费），账户对象里带 `suspendState`；真正的余额只有内部 gRPC `GetBalance`，未接入。
-  - 千问 Token Plan 的 `sk-sp-` 模型 Key 不能查额度；cost-meter 支持千问 CLI 登录、阿里云 AK 或按账本本地估算，本插件暂未接入。
+  - 千问 Token Plan 的 `sk-sp-` 模型 Key 不能查额度（本插件暂未接入）。
   - 额度查询失败不会影响渠道列表、测速或其它功能；卡片会显示失败原因（凭据无效、限流、网络、无数据等）并允许稍后刷新。
   - 自动额度展示的是接口返回的账号级用量，可能包含你在其它客户端上的调用。
 - **密钥安全**：本插件不保存任何密钥到自身状态文件；密钥只存放在 DSH 凭据库。测速记录只保存渠道、模型、时延、token 数、tok/s 与思考等级，不保存模型输出预览；上游错误写入状态、日志或返回给调用方前，会把已知密钥值及 `Bearer …`、`sk-…`、`api_key=…` 等常见凭据形态替换为 `[REDACTED]`。清除密钥只删除凭据库中保存的值，同名环境变量会重新生效。

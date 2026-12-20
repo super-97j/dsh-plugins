@@ -104,6 +104,9 @@ export function apply(ctx, config = {}) {
           case 'state':
             result = await manager.state({ freshUsage: input.fresh === true })
             break
+          case 'usage':
+            result = await manager.usage({ fresh: input.fresh === true })
+            break
           case 'quotas':
             result = await manager.quotas({ force: input.force === true })
             break

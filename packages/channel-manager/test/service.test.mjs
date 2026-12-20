@@ -389,38 +389,93 @@ test('custom channel order is persisted, applied, and cleaned up on delete', asy
   })
 })
 
-test('state includes today usage aggregated per provider from cost-meter', async () => {
-  await withManager(async ({ manager }) => {
-    const snapshot = await manager.state()
-    assert.equal(snapshot.usage.available, true)
-    assert.equal(snapshot.usage.currency, 'CNY')
-    assert.equal(snapshot.usage.symbol, '¥')
-    assert.equal(snapshot.usage.day, '2026-12-20')
-    assert.equal(snapshot.usage.rates.CNY, 6.7)
-    const alpha = snapshot.usage.byProvider.alpha
-    assert.ok(Math.abs(alpha.cost - 1.05) < 1e-9)
-    assert.ok(Math.abs(alpha.apiCost - 1.05) < 1e-9)
-    assert.equal(alpha.calls, 4)
-    assert.equal(alpha.input, 1500)
-    assert.equal(alpha.output, 300)
-    assert.equal(alpha.cacheRead, 3000)
-    assert.equal(alpha.tokens, 4800)
-    assert.equal(snapshot.usage.byProvider.native.calls, 1)
-  }, {
-    alpha: { displayName: 'Alpha', apiKeyEnv: 'ALPHA_KEY', models: [{ id: 'm1', name: 'Model One' }] },
-    beta: { displayName: 'Beta', models: [{ id: 'm2', name: 'Model Two' }] },
+async function withSessionLog(events, fn) {
+  const { mkdir } = await import('node:fs/promises')
+  const { zstdCompressSync } = await import('node:zlib')
+  const home = await mkdtemp(join(tmpdir(), 'channel-manager-home-'))
+  const dir = join(home, 'sessions', 'proj', 'session-1')
+  await mkdir(dir, { recursive: true })
+  const text = events.map(event => JSON.stringify(event)).join('\n') + '\n'
+  await writeFile(join(dir, 'session.v4.jsonl.zstd'), zstdCompressSync(Buffer.from(text, 'utf8')))
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  try {
+    await fn(home)
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+    await rm(home, { recursive: true, force: true })
+  }
+}
+
+test('today usage is aggregated from the session logs and priced at DeepSeek list rates', async () => {
+  const now = Date.now()
+  const yesterday = now - 2 * 24 * 3600 * 1000
+  const events = [
+    { type: 'request/header', time: now, data: { header: { config: { provider: 'alpha', model: 'deepseek-v4.1-flash' } } } },
+    { type: 'assistant/message', time: now, data: { usage: { inputTokens: 1000000, outputTokens: 500000, cacheReadTokens: 2000000, cacheWriteTokens: 0 } } },
+    { type: 'assistant/message', time: now, data: { usage: { inputTokens: 1000000, outputTokens: 500000, cacheReadTokens: 0, cacheWriteTokens: 0 } } },
+    { type: 'request/header', time: now, data: { header: { config: { provider: 'beta', model: 'gpt-6.3-astra' } } } },
+    { type: 'assistant/message', time: now, data: { usage: { inputTokens: 1000000, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 } } },
+    // yesterday's message is ignored
+    { type: 'assistant/message', time: yesterday, data: { usage: { inputTokens: 9000000, outputTokens: 9000000 } } },
+  ]
+  await withSessionLog(events, async () => {
+    await withManager(async ({ manager }) => {
+      const snapshot = await manager.state()
+      assert.equal(snapshot.usage.available, true)
+      assert.equal(snapshot.usage.currency, 'CNY')
+      assert.equal(snapshot.usage.symbol, '¥')
+      assert.equal(snapshot.usage.day, new Date(now).toLocaleDateString('sv-SE'))
+      assert.equal(snapshot.usage.rates.CNY, 6.7038)
+      const alpha = snapshot.usage.byProvider.alpha
+      // (1M×0.15 + 0.5M×0.6 + 2M×0.003) + (1M×0.15 + 0.5M×0.6) = 0.906 USD → ×6.7038
+      assert.ok(Math.abs(alpha.cost - 0.906 * 6.7038) < 1e-6, String(alpha.cost))
+      assert.equal(alpha.calls, 2)
+      assert.equal(alpha.input, 2000000)
+      assert.equal(alpha.output, 1000000)
+      assert.equal(alpha.cacheRead, 2000000)
+      assert.equal(alpha.tokens, 5000000)
+      const beta = snapshot.usage.byProvider.beta
+      assert.ok(Math.abs(beta.cost - 8 * 6.7038) < 1e-6, String(beta.cost))
+      assert.equal(beta.calls, 1)
+    }, {
+      alpha: { displayName: 'Alpha', apiKeyEnv: 'ALPHA_KEY', models: [{ id: 'm1', name: 'Model One' }] },
+      beta: { displayName: 'Beta', models: [{ id: 'm2', name: 'Model Two' }] },
+    })
   })
 })
 
-test('usage is unavailable when cost-meter is not mounted', async () => {
-  await withManager(async ({ manager, services }) => {
-    delete services.costMeter
-    const snapshot = await manager.state()
-    assert.equal(snapshot.usage.available, false)
-    assert.deepEqual(snapshot.usage.byProvider, {})
-  }, {
-    alpha: { displayName: 'Alpha', apiKeyEnv: 'ALPHA_KEY', models: [{ id: 'm1', name: 'Model One' }] },
-  })
+test('usage is empty when no session log exists for today', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'channel-manager-home-'))
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  try {
+    await withManager(async ({ manager }) => {
+      const snapshot = await manager.state()
+      assert.equal(snapshot.usage.available, true)
+      assert.deepEqual(snapshot.usage.byProvider, {})
+    }, {
+      alpha: { displayName: 'Alpha', apiKeyEnv: 'ALPHA_KEY', models: [{ id: 'm1', name: 'Model One' }] },
+    })
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('DeepSeek peak pricing doubles the rate inside the Beijing weekday peak window', async () => {
+  const { isPeakAt, priceOf, USD_CNY } = await import('../lib/usage.js')
+  // Wednesday 2026-12-16 10:30 Beijing = 02:30 UTC → peak window [1,4)
+  assert.equal(isPeakAt(Date.parse('2026-12-16T02:30:00Z')), true)
+  // Same day 13:30 Beijing = 05:30 UTC → outside windows → off-peak
+  assert.equal(isPeakAt(Date.parse('2026-12-16T05:30:00Z')), false)
+  // Sunday 2026-12-20 10:30 Beijing → weekend → off-peak
+  assert.equal(isPeakAt(Date.parse('2026-12-20T02:30:00Z')), false)
+  assert.deepEqual(priceOf('deepseek-v4.1-flash'), { deepseek: true })
+  assert.equal(priceOf('gpt-6.3-astra').cacheMiss, 8)
+  assert.equal(USD_CNY, 6.7038)
 })
 
 test('loading a legacy store strips old model-output previews from memory and disk', async () => {

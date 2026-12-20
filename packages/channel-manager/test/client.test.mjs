@@ -43,6 +43,7 @@ test('client bundle registers the sidebar panel and localized dictionaries', asy
   assert.deepEqual(registrations.map(item => `${item.name}:${item.id || item.key}`), [
     'sidebar.panellist:channel-manager',
     'main:channel-manager',
+    'sidebar.footer.action:channel-manager-today',
   ])
 
   const zh = new Set(Object.keys(dictionaries.channelManager.zh))

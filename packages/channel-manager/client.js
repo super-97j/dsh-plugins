@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
       moveUp: '上移',
       moveDown: '下移',
       usageToday: '今日',
-      usageTodayHint: '来自费用账本（cost-meter）的今日用量。折算前 = 原价（DeepSeek 官方价，按官方峰谷时段计价）；折算后 = 原价 × 会员折扣（月费 ÷ 每月额度，如 Ollama Cloud Pro $20/月含 $60 额度 → 1/3 价）。没有会员数据的渠道只显示折算前。',
+      usageTodayHint: '来自本机会话日志的今日用量。折算前 = 原价（DeepSeek 官方价，按官方峰谷时段计价）；折算后 = 原价 × 会员折扣（月费 ÷ 每月额度，如 Ollama Cloud Pro $20/月含 $60 额度 → 1/3 价）。没有会员数据的渠道只显示折算前。',
       usageAfter: '折算后',
       usageBefore: '折算前',
       usageDetailTitle: '今日用量',
@@ -240,7 +240,7 @@ window.__ModuleLoader__.load({
       moveUp: 'Move up',
       moveDown: 'Move down',
       usageToday: 'Today',
-      usageTodayHint: 'Today’s usage from the cost-meter ledger. Before = list price (DeepSeek official rates, peak/off-peak aware); After = list price × membership discount (monthly fee ÷ monthly allowance; e.g. Ollama Cloud Pro $20/month incl. $60 → one third). Channels without membership data show the list price only.',
+      usageTodayHint: 'Today’s usage, summed from the local Session logs. Before = list price (DeepSeek official rates, peak/off-peak aware); After = list price × membership discount (monthly fee ÷ monthly allowance; e.g. Ollama Cloud Pro $20/month incl. $60 → one third). Channels without membership data show the list price only.',
       usageAfter: 'After',
       usageBefore: 'Before',
       usageDetailTitle: 'Today’s usage',
@@ -2708,6 +2708,10 @@ window.__ModuleLoader__.load({
   display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px;
   margin: 0 18px 10px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary);
 }
+.chm-today-cost { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.chm-today-cost small { font-size: 10px; color: var(--dsw-alias-label-secondary); }
+.chm-today-cost strong { font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.chm-today-cost.is-rail strong { font-size: 10px; }
 .chm-usage-title { font-weight: 600; color: var(--dsw-alias-label-primary); white-space: nowrap; }
 .chm-usage-main strong { color: var(--dsw-alias-label-primary); font-weight: 600; font-variant-numeric: tabular-nums; }
 .chm-usage-tag { font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary); }
@@ -2838,6 +2842,32 @@ window.__ModuleLoader__.load({
 }
 `
     /* ------------------------------------------------------------------ *
+     * Sidebar foot: today's consumption at a glance
+     * ------------------------------------------------------------------ */
+    function TodayCostFooter({ wide = true }) {
+      const [usage, setUsage] = useState(null)
+      useEffect(() => {
+        let alive = true
+        const load = () => {
+          api('usage', {}).then(value => { if (alive) setUsage(value) }).catch(() => {})
+        }
+        load()
+        const timer = setInterval(load, 60_000)
+        return () => { alive = false; clearInterval(timer) }
+      }, [])
+      if (!usage || usage.available !== true) return null
+      let total = 0
+      for (const entry of Object.values(usage.byProvider || {})) total += Number(entry.cost) || 0
+      if (!(total > 0)) return null
+      const money = formatUsageMoney(total, usage)
+      const title = `${translate('usageDetailTitle')} ${money}`
+      return h('span', { className: `chm-today-cost${wide ? '' : ' is-rail'}`, title, 'aria-label': title },
+        wide ? h('small', null, translate('usageToday')) : null,
+        h('strong', null, money),
+      )
+    }
+
+    /* ------------------------------------------------------------------ *
      * Client plugin export
      * ------------------------------------------------------------------ */
     return {
@@ -2878,6 +2908,12 @@ window.__ModuleLoader__.load({
           name: 'main',
           key: 'channel-manager',
         }, Page))
+
+        ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
+          name: 'sidebar.footer.action',
+          id: 'channel-manager-today',
+          order: 5,
+        }, TodayCostFooter))
       },
     }
   },
