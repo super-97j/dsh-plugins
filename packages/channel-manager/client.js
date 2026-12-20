@@ -3258,12 +3258,13 @@ window.__ModuleLoader__.load({
 .chm-today-cost.is-rail strong { font-size: 10px; }
 .chm-row-cost { flex: none; order: -1; font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .chm-row-cost-detail { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
-.chm-turn-cost { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; max-width: 100%; }
+.chm-turn-cost { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; max-width: 100%; margin-top: -8px; }
 .chm-turn-cost-trigger { display: inline-flex; align-items: center; gap: 4px; height: calc(28px + var(--dsh-content-font-delta, 0px)); min-width: 0; padding: 4px 6px; border: none; border-radius: var(--dsw-radius-sm); background: transparent; color: var(--dsw-alias-label-tertiary); font-family: inherit; font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px); line-height: calc(24px + var(--dsh-content-font-delta, 0px)); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
 @media (hover: hover) { .chm-turn-cost-trigger:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); } }
 .chm-turn-cost-trigger:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
 .chm-turn-cost-value { color: var(--dsw-alias-label-secondary); }
-.chm-cost-chevron { width: 12px; height: 12px; opacity: .75; transition: transform 120ms ease; }
+.chm-turn-cost-trigger svg.chm-cost-icon { width: calc(15px + var(--dsh-content-font-delta, 0px)); height: calc(15px + var(--dsh-content-font-delta, 0px)); flex: none; }
+.chm-cost-chevron { width: 12px; height: 12px; flex: none; opacity: .75; transition: transform 120ms ease; }
 .chm-cost-chevron.is-open { transform: rotate(180deg); }
 .chm-cost-details { box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; max-width: min(440px, 100%); padding: 12px 14px; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-secondary); font-family: var(--dsw-font-family); font-size: 12px; line-height: 18px; }
 .chm-cost-calls { color: var(--dsw-alias-label-primary); }
@@ -3275,8 +3276,9 @@ window.__ModuleLoader__.load({
 .chm-cost-model-name { min-width: 0; overflow-wrap: anywhere; color: var(--dsw-alias-label-tertiary); }
 .chm-cost-model-value { flex: none; font-variant-numeric: tabular-nums; }
 .chm-cost-note { margin: 0; color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere; }
-.chm-session-cost { display: inline-flex; align-items: baseline; gap: 5px; padding: 1px 8px; border-radius: var(--dsw-radius-sm); color: var(--dsw-alias-label-tertiary); font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px); line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px)); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.chm-session-cost-value { color: var(--dsw-alias-label-secondary); }
+.chm-session-cost { display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px; border-radius: var(--dsw-radius-sm); color: var(--dsw-alias-label-tertiary); font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px); line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px)); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chm-session-cost svg.chm-cost-icon { width: 14px; height: 14px; flex: none; }
+.chm-session-cost-value { color: inherit; }
 .chm-usage-title { font-weight: 600; color: var(--dsw-alias-label-primary); white-space: nowrap; }
 .chm-usage-main strong { color: var(--dsw-alias-label-primary); font-weight: 600; font-variant-numeric: tabular-nums; }
 .chm-usage-tag { font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary); }
@@ -3629,6 +3631,20 @@ window.__ModuleLoader__.load({
 
     const selectCostView = value => value ?? null
 
+    /** Small ¥ coin glyph, drawn in the same line-icon style as the host's pills. */
+    function CostCoinIcon() {
+      return h('svg', {
+        className: 'chm-cost-icon',
+        viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true', focusable: 'false',
+      },
+        h('circle', { cx: 8, cy: 8, r: 5.7, stroke: 'currentColor', strokeWidth: 1.2 }),
+        h('path', {
+          d: 'M5.7 5.1 8 7.9l2.3-2.8M8 7.9v4.1M6.1 8.9h3.8M6.1 10.6h3.8',
+          stroke: 'currentColor', strokeWidth: 1.15, strokeLinecap: 'round', strokeLinejoin: 'round',
+        }),
+      )
+    }
+
     function CostChevron({ open }) {
       return h('svg', {
         className: open ? 'chm-cost-chevron is-open' : 'chm-cost-chevron',
@@ -3660,6 +3676,7 @@ window.__ModuleLoader__.load({
           title: tip,
           onClick: () => setOpen(value => !value),
         },
+          h(CostCoinIcon, { key: 'icon' }),
           h('span', { className: 'chm-turn-cost-label' }, label),
           h('span', { className: 'chm-turn-cost-value' }, costText),
           h(CostChevron, { open }),
@@ -3705,6 +3722,7 @@ window.__ModuleLoader__.load({
         translate('sessionCostNote'),
       ].join('\n')
       return h('span', { className: 'chm-session-cost', title: tip, 'aria-label': tip.replace(/\n/g, '; ') },
+        h(CostCoinIcon, { key: 'icon' }),
         h('span', { className: 'chm-session-cost-label' }, label),
         h('span', { className: 'chm-session-cost-value' }, costText),
       )
