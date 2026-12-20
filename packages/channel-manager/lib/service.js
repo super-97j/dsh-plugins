@@ -590,7 +590,12 @@ export function createChannelManager(ctx, { store, config = {} } = {}) {
       if (!Number.isFinite(allowance) || allowance <= 0 || allowance > 1e9) throw new ChannelError('每月额度必须是正数')
     }
     const tier = typeof input.tier === 'string' ? cleanLabel(input.tier, 80) : ''
-    const plan = await store.setPlan(provider, { tier, fee, currency, allowance, updatedAt: Date.now() })
+    const allowanceCurrency = input.allowanceCurrency === 'CNY' || input.allowanceCurrency === 'USD'
+      ? input.allowanceCurrency
+      : currency
+    const plan = await store.setPlan(provider, {
+      tier, fee, currency, allowance, allowanceCurrency, updatedAt: Date.now(),
+    })
     return { provider, plan }
   }
 

@@ -32,11 +32,15 @@ function normalizePlan(raw) {
     if (!Number.isFinite(value) || value <= 0 || value > 1e9) return null
     allowance = value
   }
+  const allowanceCurrency = raw.allowanceCurrency === 'CNY' || raw.allowanceCurrency === 'USD'
+    ? raw.allowanceCurrency
+    : currency
   return {
     tier,
     fee,
     currency,
     allowance,
+    allowanceCurrency: allowance === null ? null : allowanceCurrency,
     updatedAt: Number.isFinite(Number(raw.updatedAt)) ? Number(raw.updatedAt) : 0,
   }
 }

@@ -121,3 +121,30 @@ test('memberPriceOf uses a manually recorded plan: fee ÷ allowance, or the fee 
   assert.equal(fallback.source, 'quota')
   assert.ok(Math.abs(fallback.amount - 10) < 1e-9)
 })
+
+test('memberPriceOf converts a USD allowance into CNY when the fee is in CNY', async () => {
+  let captured
+  globalThis.window = { __ModuleLoader__: { load(entry) { captured = entry } } }
+  await import('../client.js?test=' + Date.now())
+  const React = {
+    createElement() {}, Fragment: Symbol('Fragment'),
+    useState() {}, useEffect() {}, useMemo() {}, useCallback() {}, useRef() {},
+  }
+  const plugin = captured.factory(() => React)
+  const usage = { currency: 'CNY', symbol: '¥', rates: { USD: 1, CNY: 6.7038 }, day: '2026-12-20' }
+  // Ollama: ¥140/月, $60 allowance → discount = 140 / (60 × 6.7038) ≈ 0.348
+  const member = plugin.memberPriceOf({ cost: 30 }, null, usage, {
+    tier: '包月', fee: 140, currency: 'CNY', allowance: 60, allowanceCurrency: 'USD',
+  })
+  assert.equal(member.source, 'plan')
+  assert.ok(Math.abs(member.discount - 140 / (60 * 6.7038)) < 1e-9)
+  assert.ok(Math.abs(member.amount - 30 * 140 / (60 * 6.7038)) < 1e-9)
+  assert.equal(member.allowanceCurrency, 'USD')
+
+  // A quota allowance (USD) also works when the plan is a CNY plan without an explicit allowance.
+  const fromQuota = plugin.memberPriceOf({ cost: 30 }, {
+    status: 'ok', windows: [{ unit: 'currency', remaining: 56, allowance: 60, currency: 'USD' }],
+  }, usage, { tier: '包月', fee: 140, currency: 'CNY', allowance: null })
+  assert.equal(fromQuota.source, 'plan')
+  assert.ok(Math.abs(fromQuota.discount - 140 / (60 * 6.7038)) < 1e-9)
+})

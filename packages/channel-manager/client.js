@@ -48,6 +48,7 @@ window.__ModuleLoader__.load({
       planFieldCurrency: '币种',
       planFieldAllowance: '每月额度（选填）',
       planFieldAllowancePlaceholder: '如 60',
+      planFieldAllowanceCurrency: '额度币种',
       planHint: '折算后的会员价 = 原价 × 月费 ÷ 每月额度；没填额度就按月费 ÷ 当月天数。回本 = 本月 API 原价累计 ÷ 月费。',
       planSave: '保存套餐',
       planSaved: '已保存会员套餐',
@@ -283,6 +284,7 @@ window.__ModuleLoader__.load({
       planFieldCurrency: 'Currency',
       planFieldAllowance: 'Monthly allowance (optional)',
       planFieldAllowancePlaceholder: 'e.g. 60',
+      planFieldAllowanceCurrency: 'Allowance currency',
       planHint: 'Member price = list price × monthly fee ÷ monthly allowance; without an allowance the fee is spread over the days of the month. Payback = month-to-date list price ÷ monthly fee.',
       planSave: 'Save plan',
       planSaved: 'Membership plan saved',
@@ -612,7 +614,7 @@ window.__ModuleLoader__.load({
      */
     function memberPriceOf(entry, quota, usage, plan = null) {
       const listCost = Number(entry?.cost)
-      if (!Number.isFinite(listCost) || listCost <= 0) return null
+      const safeListCost = Number.isFinite(listCost) && listCost > 0 ? listCost : 0
       const currency = usage?.currency || 'CNY'
       const usdToCny = Number(usage?.rates?.CNY) || 6.7038
 
@@ -621,18 +623,30 @@ window.__ModuleLoader__.load({
         const feeCurrency = plan.currency === 'CNY' ? 'CNY' : 'USD'
         const feeCny = feeCurrency === 'CNY' ? fee : fee * usdToCny
         let allowance = Number.isFinite(Number(plan.allowance)) && Number(plan.allowance) > 0 ? Number(plan.allowance) : null
-        if (allowance === null && feeCurrency === 'USD' && quota && Array.isArray(quota.windows)) {
+        let allowanceCurrency = allowance === null
+          ? null
+          : (plan.allowanceCurrency === 'CNY' || plan.allowanceCurrency === 'USD' ? plan.allowanceCurrency : feeCurrency)
+        if (allowance === null && quota && Array.isArray(quota.windows)) {
           const balance = quota.windows.find(w => w && w.unit === 'currency' && Number(w.allowance) > 0)
-          if (balance) allowance = Number(balance.allowance)
+          if (balance) {
+            allowance = Number(balance.allowance)
+            allowanceCurrency = balance.currency === 'CNY' ? 'CNY' : 'USD'
+          }
         }
         if (allowance !== null) {
-          const discount = fee / allowance
-          return { amount: listCost * discount, currency, discount, fee, feeCurrency, allowance, source: 'plan' }
+          // 月费与额度可能不同币种（如 Ollama 月费 ¥140、额度 $60）：都换成人民币再比。
+          const allowanceCny = allowanceCurrency === 'CNY' ? allowance : allowance * usdToCny
+          const discount = feeCny / allowanceCny
+          return {
+            amount: safeListCost * discount, currency, discount, fee, feeCurrency,
+            allowance, allowanceCurrency, source: 'plan',
+          }
         }
         const days = daysInMonth(usage?.day)
-        return { amount: feeCny / days, currency, discount: null, fee, feeCurrency, allowance: null, source: 'plan-daily' }
+        return { amount: feeCny / days, currency, discount: null, fee, feeCurrency, allowance: null, allowanceCurrency: null, source: 'plan-daily' }
       }
 
+      if (safeListCost <= 0) return null
       if (!quota || quota.status !== 'ok' || !Array.isArray(quota.windows)) return null
       const balance = quota.windows.find(w => w && w.unit === 'currency' && Number(w.allowance) > 0)
       if (!balance) return null
@@ -640,7 +654,7 @@ window.__ModuleLoader__.load({
       const fee = OLLAMA_PLAN_FEE_BY_ALLOWANCE[allowance]
       if (!fee) return null
       const discount = fee / allowance
-      return { amount: listCost * discount, currency, discount, fee, feeCurrency: 'USD', allowance, source: 'quota' }
+      return { amount: safeListCost * discount, currency, discount, fee, feeCurrency: 'USD', allowance, source: 'quota' }
     }
 
     /** Days in the month of a YYYY-MM-DD day key (fallback: current month). */
@@ -1922,6 +1936,10 @@ window.__ModuleLoader__.load({
       const [fee, setFee] = useState(plan ? String(plan.fee) : '')
       const [currency, setCurrency] = useState(plan?.currency === 'CNY' ? 'CNY' : 'USD')
       const [allowance, setAllowance] = useState(plan && plan.allowance ? String(plan.allowance) : '')
+      const [allowanceCurrency, setAllowanceCurrency] = useState(
+        plan?.allowanceCurrency === 'CNY' ? 'CNY'
+          : plan?.allowanceCurrency === 'USD' ? 'USD'
+            : plan?.currency === 'CNY' ? 'CNY' : 'USD')
       const [busy, setBusy] = useState('')
       const [error, setError] = useState('')
       const [clearConfirm, setClearConfirm] = useState(false)
@@ -1982,6 +2000,7 @@ window.__ModuleLoader__.load({
             fee: feeValue,
             currency,
             allowance: allowanceValue,
+            allowanceCurrency,
           })
           onDone(result, t('planSaved'))
         } catch (saveError) {
@@ -2055,12 +2074,20 @@ window.__ModuleLoader__.load({
                   onChange: event => setCurrency(event.target.value),
                 }, ['USD', 'CNY'].map(item => h('option', { key: item, value: item }, item)))),
             ),
-            field(t('planFieldAllowance'),
-              h('input', {
-                id: 'chm-plan-field-allowance', className: 'chm-input', type: 'number', inputMode: 'decimal',
-                min: '0', step: 'any', value: allowance, placeholder: t('planFieldAllowancePlaceholder'),
-                disabled: Boolean(busy), onChange: event => setAllowance(event.target.value),
-              })),
+            h('div', { className: 'chm-field-row' },
+              field(t('planFieldAllowance'),
+                h('input', {
+                  id: 'chm-plan-field-allowance', className: 'chm-input', type: 'number', inputMode: 'decimal',
+                  min: '0', step: 'any', value: allowance, placeholder: t('planFieldAllowancePlaceholder'),
+                  disabled: Boolean(busy), onChange: event => setAllowance(event.target.value),
+                })),
+              field(t('planFieldAllowanceCurrency'),
+                h('select', {
+                  id: 'chm-plan-field-allowance-currency', className: 'chm-input', value: allowanceCurrency,
+                  disabled: Boolean(busy),
+                  onChange: event => setAllowanceCurrency(event.target.value),
+                }, ['USD', 'CNY'].map(item => h('option', { key: item, value: item }, item)))),
+            ),
           ),
           h('div', { className: 'chm-modal-foot' },
             plan ? h('div', { className: 'chm-modal-delete' },
@@ -2084,8 +2111,11 @@ window.__ModuleLoader__.load({
       const rate = Number(usage?.rates?.CNY) || 6.7038
       const feeCny = plan.currency === 'CNY' ? Number(plan.fee) : Number(plan.fee) * rate
       const feeText = plan.currency === 'CNY' ? `¥${formatQuotaNumber(plan.fee)}` : `$${formatQuotaNumber(plan.fee)}`
+      const allowanceCurrency = plan.allowanceCurrency === 'CNY' || plan.allowanceCurrency === 'USD'
+        ? plan.allowanceCurrency
+        : plan.currency
       const allowanceText = plan.allowance
-        ? `${plan.currency === 'CNY' ? '¥' : '$'}${formatQuotaNumber(plan.allowance)}`
+        ? `${allowanceCurrency === 'CNY' ? '¥' : '$'}${formatQuotaNumber(plan.allowance)}`
         : ''
       const monthCost = Number(monthEntry?.cost) || 0
       const payback = monthCost >= feeCny
