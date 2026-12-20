@@ -71,6 +71,11 @@ window.__ModuleLoader__.load({
       planSummaryToday: '今日 {amount}',
       planSummaryCumulative: '本周期原价 {used} / 月费 {paid}',
       planSummaryPayback: '已回本 {done}/{total}',
+      planFooterCycle: '本周期 原价 {used} / {fee}',
+      planFooterMonth: '本月 原价 {used} / {fee}',
+      planFooterDone: '已回本 +{over}',
+      planFooterLeft: '还差 {left}',
+      planFooterSummary: '本周期 原价 {used} / 月费 {fee}',
       usageDetailTitle: '今日用量',
       usageCalls: '{n} 次调用',
       usageInput: '输入',
@@ -315,6 +320,11 @@ window.__ModuleLoader__.load({
       planSummaryToday: 'today {amount}',
       planSummaryCumulative: 'cycle list {used} / fee {paid}',
       planSummaryPayback: 'paid back {done}/{total}',
+      planFooterCycle: 'Cycle list {used} / {fee}',
+      planFooterMonth: 'Month list {used} / {fee}',
+      planFooterDone: 'Paid back +{over}',
+      planFooterLeft: '{left} short',
+      planFooterSummary: 'Cycle list {used} / fee {fee}',
       usageDetailTitle: 'Today’s usage',
       usageCalls: '{n} calls',
       usageInput: 'in',
@@ -2210,6 +2220,31 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /**
+     * Data behind the sidebar footer card: for every recorded plan its
+     * today member price plus the current billing-cycle (or calendar-month)
+     * list price and payback, together with the card's header totals.
+     */
+    function planFooterSummary(plans, usage, names = {}) {
+      const rows = []
+      let today = 0
+      let used = 0
+      let paid = 0
+      let done = 0
+      const entries = Object.entries(plans || {})
+      for (const [provider, plan] of entries) {
+        const payback = planPayback(provider, plan, usage)
+        used += payback.used
+        paid += payback.paid
+        if (payback.done) done += 1
+        const member = memberPriceOf(usage?.byProvider?.[provider], null, usage, plan)
+        if (!member) continue
+        today += member.amount
+        rows.push({ provider, name: names[provider] || provider, amount: member.amount, payback })
+      }
+      return { rows, today, used, paid, done, total: entries.length }
+    }
+
     /* ------------------------------------------------------------------ *
      * Page
      * ------------------------------------------------------------------ */
@@ -3154,9 +3189,14 @@ window.__ModuleLoader__.load({
 .chm-today-title { font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
 .chm-today-total { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .chm-today-rows { display: flex; flex-direction: column; gap: 2px; padding-top: 5px; border-top: 1px solid var(--dsw-alias-border-l1); }
-.chm-today-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
+.chm-today-row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 1px 8px; min-width: 0; }
 .chm-today-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 17px; color: var(--dsw-alias-label-secondary); }
 .chm-today-amount { flex: none; font-size: 11px; line-height: 17px; font-weight: 600; color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; }
+.chm-today-summary { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 8px; margin-top: -2px; font-size: 10.5px; line-height: 15px; color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
+.chm-today-summary-status { color: var(--dsw-alias-label-secondary); white-space: nowrap; }
+.chm-today-cycle { flex: 1 1 100%; min-width: 0; font-size: 10.5px; line-height: 15px; color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.chm-today-status { color: var(--dsw-alias-label-secondary); }
+.chm-today-status.is-done { color: var(--dsw-alias-state-success-primary); }
 .chm-today-cost { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .chm-today-cost strong { font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-primary); }
 .chm-today-cost.is-rail strong { font-size: 10px; }
@@ -3307,47 +3347,76 @@ window.__ModuleLoader__.load({
       const usage = data.usage
       const plans = data.plans || {}
       const names = data.names || {}
-      const rows = []
-      for (const [provider, plan] of Object.entries(plans)) {
-        const member = memberPriceOf(usage.byProvider?.[provider], null, usage, plan)
-        if (!member) continue
-        rows.push({ provider, name: names[provider] || provider, amount: member.amount })
-      }
-      if (rows.length === 0) {
+      const summary = planFooterSummary(plans, usage, names)
+      const money = value => formatUsageMoney(value, usage)
+      const feeMoney = value => money(value).replace(/\.00$/, '')
+      if (summary.rows.length === 0) {
         let total = 0
         for (const entry of Object.values(usage.byProvider || {})) total += Number(entry.cost) || 0
         if (!(total > 0)) return null
-        const money = formatUsageMoney(total, usage)
-        const title = `${translate('usageDetailTitle')} ${money}`
+        const totalText = money(total)
+        const title = `${translate('usageDetailTitle')} ${totalText}`
         if (!wide) {
-          return h('div', { className: 'chm-today-cost is-rail', title, 'aria-label': title }, h('strong', null, money))
+          return h('div', { className: 'chm-today-cost is-rail', title, 'aria-label': title }, h('strong', null, totalText))
         }
         return h('div', { className: 'chm-today-card', title },
           h('div', { className: 'chm-today-head' },
             h('span', { className: 'chm-today-title' }, translate('usageToday')),
-            h('span', { className: 'chm-today-total' }, money),
+            h('span', { className: 'chm-today-total' }, totalText),
           ),
         )
       }
-      const total = rows.reduce((sum, row) => sum + row.amount, 0)
-      const totalText = formatUsageMoney(total, usage)
+      const totalText = money(summary.today)
       if (!wide) {
         const title = `${translate('planTodayTitle')} ${totalText}`
         return h('div', { className: 'chm-today-cost is-rail', title, 'aria-label': title },
           h('strong', null, totalText),
         )
       }
+      const statusOf = (done, diff) => (done
+        ? translate('planPaybackDone', { over: money(diff) })
+        : translate('planPaybackLeft', { left: money(diff) }))
+      const footerStatus = (done, diff) => (done
+        ? translate('planFooterDone', { over: money(diff) })
+        : translate('planFooterLeft', { left: money(diff) }))
       return h('div', { className: 'chm-today-card' },
         h('div', { className: 'chm-today-head' },
           h('span', { className: 'chm-today-title' }, translate('planTodayTitle')),
           h('span', { className: 'chm-today-total' }, totalText),
         ),
+        h('div', { className: 'chm-today-summary' },
+          h('span', null, translate('planFooterSummary', {
+            used: money(summary.used), fee: feeMoney(summary.paid),
+          })),
+          h('span', { className: 'chm-today-summary-status' },
+            translate('planSummaryPayback', { done: summary.done, total: summary.total })),
+        ),
         h('div', { className: 'chm-today-rows' },
-          rows.map(row => {
-            const money = formatUsageMoney(row.amount, usage)
-            return h('div', { key: row.provider, className: 'chm-today-row', title: `${row.name} · ${money}` },
+          summary.rows.map(row => {
+            const payback = row.payback
+            const cycleText = payback.basis === 'since'
+              ? translate('planFooterCycle', { used: money(payback.used), fee: feeMoney(payback.paid) })
+              : translate('planFooterMonth', { used: money(payback.used), fee: feeMoney(payback.paid) })
+            const detail = payback.basis === 'since'
+              ? [
+                  translate('planCycleLine', {
+                    from: payback.cycleFrom, next: payback.cycleNext,
+                    used: money(payback.used), paid: money(payback.paid),
+                  }) + ' · ' + statusOf(payback.done, payback.diff),
+                  translate('planCumulativeLine', {
+                    used: money(payback.cumulative), paid: money(payback.paidAll), months: payback.months,
+                  }) + ' · ' + statusOf(payback.allDone, payback.allDiff),
+                ]
+              : [translate('planMonthLine', { cost: money(payback.used), fee: money(payback.paid) }) + ' · ' + statusOf(payback.done, payback.diff)]
+            const title = [row.name, translate('planSummaryToday', { amount: money(row.amount) }), ...detail].join('\n')
+            return h('div', { key: row.provider, className: 'chm-today-row', title },
               h('span', { className: 'chm-today-name' }, row.name),
-              h('span', { className: 'chm-today-amount' }, money),
+              h('span', { className: 'chm-today-amount' }, money(row.amount)),
+              h('span', { className: 'chm-today-cycle' },
+                cycleText,
+                ' · ',
+                h('span', { className: payback.done ? 'chm-today-status is-done' : 'chm-today-status' }, footerStatus(payback.done, payback.diff)),
+              ),
             )
           }),
         ),
@@ -3363,6 +3432,7 @@ window.__ModuleLoader__.load({
       memberPriceOf,
       formatUsageMoney,
       planPayback,
+      planFooterSummary,
       monthsSince,
       apply(ctx) {
         const t = ctx.locale.bind(NS)

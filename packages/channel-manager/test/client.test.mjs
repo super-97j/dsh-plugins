@@ -193,3 +193,71 @@ test('planPayback compares the current cycle list price against one monthly fee,
   assert.equal(pb3.paid, 140)
   assert.equal(pb3.done, false)
 })
+
+test('planFooterSummary exposes current-cycle usage, payback and header totals for the sidebar card', async () => {
+  let captured
+  globalThis.window = { __ModuleLoader__: { load(entry) { captured = entry } } }
+  await import('../client.js?test=' + Date.now())
+  const React = {
+    createElement() {}, Fragment: Symbol('Fragment'),
+    useState() {}, useEffect() {}, useMemo() {}, useCallback() {}, useRef() {},
+  }
+  const plugin = captured.factory(() => React)
+  const usage = {
+    day: '2026-12-20', currency: 'CNY', symbol: '¥', rates: { USD: 1, CNY: 6.7038 },
+    byProvider: { alpha: { cost: 30 }, beta: { cost: 5 }, gamma: { cost: 0 }, delta: { cost: 0 } },
+    month: { byProvider: { alpha: { cost: 10 }, beta: { cost: 4 }, gamma: { cost: 1 }, delta: { cost: 5 } } },
+    since: {
+      alpha: { from: '2026-11-20', cost: 200 },
+      delta: { from: '2026-12-01', cost: 83.71 },
+    },
+    cycle: {
+      alpha: { from: '2026-12-20', next: '2027-01-20', cost: 120 },
+      delta: { from: '2026-12-01', next: '2027-01-01', cost: 83.71 },
+    },
+  }
+  const plans = {
+    alpha: { tier: '包月', fee: 140, currency: 'CNY', startedAt: '2026-11-20' },
+    beta: { tier: '包月', fee: 31, currency: 'CNY' },
+    gamma: { tier: '包月', fee: 70, currency: 'CNY' },
+    delta: { tier: '包月', fee: 39, currency: 'CNY', startedAt: '2026-12-01' },
+  }
+  const summary = plugin.planFooterSummary(plans, usage, { alpha: 'Alpha', beta: 'Beta', delta: 'Delta' })
+  assert.equal(summary.rows.length, 4)
+  assert.equal(summary.total, 4)
+
+  const alpha = summary.rows.find(row => row.provider === 'alpha')
+  assert.equal(alpha.name, 'Alpha')
+  assert.ok(Math.abs(alpha.amount - 140 / 31) < 1e-9)
+  assert.equal(alpha.payback.basis, 'since')
+  assert.equal(alpha.payback.used, 120)
+  assert.equal(alpha.payback.paid, 140)
+  assert.equal(alpha.payback.done, false)
+  assert.equal(alpha.payback.cumulative, 200)
+  assert.equal(alpha.payback.allDone, true)
+
+  // No start date → calendar-month list price vs one monthly fee.
+  const beta = summary.rows.find(row => row.provider === 'beta')
+  assert.equal(beta.payback.basis, 'month')
+  assert.equal(beta.payback.used, 4)
+  assert.equal(beta.payback.paid, 31)
+  assert.equal(beta.payback.done, false)
+
+  // Channel name falls back to the provider id when no display name is given.
+  const gamma = summary.rows.find(row => row.provider === 'gamma')
+  assert.equal(gamma.name, 'gamma')
+
+  const delta = summary.rows.find(row => row.provider === 'delta')
+  assert.equal(delta.payback.done, true)
+  assert.equal(delta.payback.diff, 83.71 - 39)
+
+  assert.ok(Math.abs(summary.today - (140 / 31 + 31 / 31 + 70 / 31 + 39 / 31)) < 1e-9)
+  assert.ok(Math.abs(summary.used - (120 + 4 + 1 + 83.71)) < 1e-9)
+  assert.ok(Math.abs(summary.paid - (140 + 31 + 70 + 39)) < 1e-9)
+  assert.equal(summary.done, 1)
+
+  // No recorded plans → nothing to show.
+  const empty = plugin.planFooterSummary({}, usage)
+  assert.equal(empty.rows.length, 0)
+  assert.equal(empty.total, 0)
+})
