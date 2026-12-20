@@ -246,6 +246,8 @@ export function createChannelManager(ctx, { store, config = {} } = {}) {
         : currency === 'CNY' ? '¥' : currency === 'USD' ? '$' : currency
       const costField = currency === 'CNY' ? 'costCny' : currency === 'EUR' ? 'costEur' : 'cost'
       const apiField = currency === 'CNY' ? 'apiCostCny' : currency === 'EUR' ? 'apiCostEur' : 'apiCost'
+      // USD→display-currency rates (the ledger keeps USD, the UI shows `currency`).
+      const rates = isRecord(config.fxRates) ? config.fxRates : {}
       const byProvider = {}
       const source = isRecord(snapshot.today?.byProviderModel) ? snapshot.today.byProviderModel : {}
       const num = value => (Number.isFinite(Number(value)) ? Number(value) : 0)
@@ -274,6 +276,7 @@ export function createChannelManager(ctx, { store, config = {} } = {}) {
         day: typeof snapshot.meta?.dayKey === 'string' ? snapshot.meta.dayKey : null,
         currency,
         symbol,
+        rates,
         byProvider,
       }
       usageCache = { at: now, value }

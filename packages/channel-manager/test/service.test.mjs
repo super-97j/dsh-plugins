@@ -91,7 +91,7 @@ function makeFixture(initialProviders = {}) {
   const costMeter = {
     async getLocalState() {
       return {
-        config: { currency: 'CNY', symbol: '¥' },
+        config: { currency: 'CNY', symbol: '¥', fxRates: { USD: 1, CNY: 6.7 } },
         today: {
           byProviderModel: {
             'alpha:m1': { input: 1000, output: 200, cacheRead: 3000, cacheWrite: 0, calls: 3, cost: 0.1, apiCost: 0.1, costCny: 0.7, apiCostCny: 0.7 },
@@ -396,6 +396,7 @@ test('state includes today usage aggregated per provider from cost-meter', async
     assert.equal(snapshot.usage.currency, 'CNY')
     assert.equal(snapshot.usage.symbol, '¥')
     assert.equal(snapshot.usage.day, '2026-12-20')
+    assert.equal(snapshot.usage.rates.CNY, 6.7)
     const alpha = snapshot.usage.byProvider.alpha
     assert.ok(Math.abs(alpha.cost - 1.05) < 1e-9)
     assert.ok(Math.abs(alpha.apiCost - 1.05) < 1e-9)

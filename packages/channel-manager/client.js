@@ -32,7 +32,9 @@ window.__ModuleLoader__.load({
       moveUp: '上移',
       moveDown: '下移',
       usageToday: '今日',
-      usageTodayHint: '来自费用账本（cost-meter）的今日用量；订阅渠道按刊例价折算等值。',
+      usageTodayHint: '来自费用账本（cost-meter）的今日用量。折算前 = 原价（DeepSeek 官方价，按官方峰谷时段计价）；折算后 = 原价 × 会员折扣（月费 ÷ 每月额度，如 Ollama Cloud Pro $20/月含 $60 额度 → 1/3 价）。没有会员数据的渠道只显示折算前。',
+      usageAfter: '折算后',
+      usageBefore: '折算前',
       usageDetailTitle: '今日用量',
       usageCalls: '{n} 次调用',
       usageInput: '输入',
@@ -238,7 +240,9 @@ window.__ModuleLoader__.load({
       moveUp: 'Move up',
       moveDown: 'Move down',
       usageToday: 'Today',
-      usageTodayHint: 'Today’s usage from the cost-meter ledger; subscription channels are shown at list-price equivalent.',
+      usageTodayHint: 'Today’s usage from the cost-meter ledger. Before = list price (DeepSeek official rates, peak/off-peak aware); After = list price × membership discount (monthly fee ÷ monthly allowance; e.g. Ollama Cloud Pro $20/month incl. $60 → one third). Channels without membership data show the list price only.',
+      usageAfter: 'After',
+      usageBefore: 'Before',
       usageDetailTitle: 'Today’s usage',
       usageCalls: '{n} calls',
       usageInput: 'in',
@@ -529,6 +533,43 @@ window.__ModuleLoader__.load({
         ? value.toLocaleString(undefined, { maximumFractionDigits: 0 })
         : value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
       return `${prefix}${text}`
+    }
+
+    /**
+     * Ollama Cloud plan fees (USD per month) keyed by the monthly included
+     * allowance the quota endpoint reports: Pro $20 → $60, Max $100 → $300,
+     * Team $500 → $1,000. Any other allowance has no known fee.
+     */
+    const OLLAMA_PLAN_FEE_BY_ALLOWANCE = { 60: 20, 300: 100, 1000: 500 }
+
+    /**
+     * 「折算后（会员价）」= 折算前（DeepSeek 原价）× 会员折扣，折扣 = 月费 ÷
+     * 每月额度。Only a channel whose quota exposes a currency allowance with a
+     * known plan fee (Ollama Cloud) can be derived; other channels return null
+     * and keep showing the list price only.
+     *
+     * @param entry - one provider bucket from `usage.byProvider` (cost = 折算前).
+     * @param quota - that channel's quota snapshot, or null.
+     * @param usage - the whole `state.usage` (currency, fx rates).
+     * @returns `{ amount, currency, discount, fee, allowance }` or null.
+     */
+    function memberPriceOf(entry, quota, usage) {
+      if (!entry || !quota || quota.status !== 'ok' || !Array.isArray(quota.windows)) return null
+      const balance = quota.windows.find(w => w && w.unit === 'currency' && Number(w.allowance) > 0)
+      if (!balance) return null
+      const allowance = Number(balance.allowance)
+      const fee = OLLAMA_PLAN_FEE_BY_ALLOWANCE[allowance]
+      if (!fee) return null
+      const listCost = Number(entry.cost)
+      if (!Number.isFinite(listCost) || listCost <= 0) return null
+      const discount = fee / allowance
+      return {
+        amount: listCost * discount,
+        currency: usage?.currency || 'CNY',
+        discount,
+        fee,
+        allowance,
+      }
     }
 
     function formatQuotaNumber(value, digits = 6) {
@@ -978,18 +1019,37 @@ window.__ModuleLoader__.load({
     /* ------------------------------------------------------------------ *
      * Channel card
      * ------------------------------------------------------------------ */
-    function UsageLine({ usage, provider, t }) {
+    function UsageLine({ usage, provider, quota = null, t }) {
       if (!usage || usage.available !== true) return null
       const entry = usage.byProvider?.[provider]
       if (!entry || (entry.calls === 0 && entry.cost === 0)) return null
+      const member = memberPriceOf(entry, quota, usage)
       const breakdown = []
       if (entry.input > 0) breakdown.push(`${t('usageInput')} ${formatTokens(entry.input)}`)
       if (entry.output > 0) breakdown.push(`${t('usageOutput')} ${formatTokens(entry.output)}`)
       if (entry.cacheRead > 0) breakdown.push(`${t('usageCache')} ${formatTokens(entry.cacheRead)}`)
-      return h('div', { className: 'chm-usage', title: t('usageTodayHint') },
+      const prices = [
+        member
+          ? h('span', { key: 'after', className: 'chm-usage-price' },
+            h('span', { className: 'chm-usage-tag' }, t('usageAfter')),
+            ' ',
+            h('strong', { className: 'chm-usage-member' }, formatUsageMoney(member.amount, usage)),
+          )
+          : null,
+        member ? h('span', { key: 'dot', className: 'chm-usage-dot', 'aria-hidden': 'true' }, ' · ') : null,
+        h('span', { key: 'before', className: 'chm-usage-price' },
+          h('span', { className: 'chm-usage-tag' }, t('usageBefore')),
+          ' ',
+          h('strong', { className: 'chm-usage-listprice' }, formatUsageMoney(entry.cost, usage)),
+        ),
+      ]
+      const title = member
+        ? `${t('usageAfter')} ${formatUsageMoney(member.amount, usage)}（${t('usageBefore')} ${formatUsageMoney(entry.cost, usage)}）· ${t('usageTodayHint')}`
+        : t('usageTodayHint')
+      return h('div', { className: 'chm-usage', title },
         h('span', { className: 'chm-usage-title' }, t('usageDetailTitle')),
         h('span', { className: 'chm-usage-main' },
-          h('strong', null, formatUsageMoney(entry.cost, usage)),
+          ...prices,
           ` · ${formatTokens(entry.tokens)} tokens · ${t('usageCalls', { n: formatCount(entry.calls) })}`,
         ),
         breakdown.length > 0 ? h('span', { className: 'chm-usage-breakdown' }, breakdown.join(' · ')) : null,
@@ -1228,7 +1288,7 @@ window.__ModuleLoader__.load({
         ),
         channel.modelError ? h('div', { className: 'chm-card-note' }, h('p', { className: 'chm-inline-error' }, channel.modelError)) : null,
         channel.locked ? h('div', { className: 'chm-card-note' }, h('p', { className: 'chm-hint', style: { margin: 0 } }, t('lockedHint'))) : null,
-        h(UsageLine, { usage, provider: channel.id, t }),
+        h(UsageLine, { usage, provider: channel.id, quota, t }),
         h(QuotaStrip, {
           channel,
           quota,
@@ -2205,6 +2265,7 @@ window.__ModuleLoader__.load({
                           const quick = quotaQuickInfo(quotaMap[channel.id], t)
                           const usageEntry = state.usage?.available ? state.usage.byProvider?.[channel.id] : null
                           const hasUsage = Boolean(usageEntry && (usageEntry.calls > 0 || usageEntry.cost > 0))
+                          const memberPrice = hasUsage ? memberPriceOf(usageEntry, quotaMap[channel.id], state.usage) : null
                           const dragging = dragState?.id === channel.id
                           const dropTarget = dragState && dragState.id !== channel.id && dragState.overId === channel.id
                           const wrapClass = `chm-navitem-wrap${sorting ? ' is-sorting' : ''}${dragging ? ' is-dragging' : ''}${dropTarget ? ` is-drop-${dragState.position}` : ''}`
@@ -2250,9 +2311,17 @@ window.__ModuleLoader__.load({
                                 ),
                               ),
                               sorting ? null : (hasUsage || quick ? h('span', { className: 'chm-navitem-right' },
-                                hasUsage ? h('span', { className: 'chm-navitem-spend', title: t('usageTodayHint') },
+                                hasUsage ? h('span', {
+                                  className: 'chm-navitem-spend',
+                                  title: memberPrice
+                                    ? `${t('usageAfter')} ${formatUsageMoney(memberPrice.amount, state.usage)} · ${t('usageBefore')} ${formatUsageMoney(usageEntry.cost, state.usage)}`
+                                    : t('usageTodayHint'),
+                                },
                                   h('small', null, t('usageToday')),
-                                  h('strong', null, formatUsageMoney(usageEntry.cost, state.usage)),
+                                  h('strong', null, formatUsageMoney(memberPrice ? memberPrice.amount : usageEntry.cost, state.usage)),
+                                ) : null,
+                                memberPrice ? h('span', { className: 'chm-navitem-listprice', title: t('usageTodayHint') },
+                                  `${t('usageBefore')} ${formatUsageMoney(usageEntry.cost, state.usage)}`,
                                 ) : null,
                                 quick ? h('span', {
                                   className: 'chm-navitem-quota',
@@ -2532,6 +2601,7 @@ window.__ModuleLoader__.load({
 .chm-navitem-spend { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; }
 .chm-navitem-spend small { font-size: 10px; line-height: 14px; color: var(--dsw-alias-label-secondary); }
 .chm-navitem-spend strong { font-size: 12.5px; line-height: 17px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-primary); }
+.chm-navitem-listprice { font-size: 10px; line-height: 14px; color: var(--dsw-alias-label-secondary); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .chm-navitem-quota { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; }
 .chm-navitem-quota small { font-size: 10px; line-height: 14px; color: var(--dsw-alias-label-secondary); }
 .chm-navitem-quota strong { font-size: 11.5px; line-height: 16px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-secondary); }
@@ -2640,6 +2710,10 @@ window.__ModuleLoader__.load({
 }
 .chm-usage-title { font-weight: 600; color: var(--dsw-alias-label-primary); white-space: nowrap; }
 .chm-usage-main strong { color: var(--dsw-alias-label-primary); font-weight: 600; font-variant-numeric: tabular-nums; }
+.chm-usage-tag { font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary); }
+.chm-usage-price { white-space: nowrap; }
+.chm-usage-dot { color: var(--dsw-alias-label-tertiary); }
+.chm-usage-listprice { color: var(--dsw-alias-label-secondary) !important; font-weight: 500 !important; }
 .chm-usage-breakdown { margin-left: auto; font-size: 11.5px; }
 @media (prefers-reduced-motion: reduce) {
   .chm-qwin-fill { transition: none; }
@@ -2768,6 +2842,9 @@ window.__ModuleLoader__.load({
      * ------------------------------------------------------------------ */
     return {
       inject: ['slots', 'locale'],
+      /** Pure helpers exposed for tests; the renderer only uses inject/apply. */
+      memberPriceOf,
+      formatUsageMoney,
       apply(ctx) {
         const t = ctx.locale.bind(NS)
         translate = t

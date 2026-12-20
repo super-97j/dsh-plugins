@@ -54,3 +54,40 @@ test('client bundle registers the sidebar panel and localized dictionaries', asy
     assert.ok(en.has(match[1]), `missing en key: ${match[1]}`)
   }
 })
+
+test('memberPriceOf applies the Ollama plan discount to the list price', async () => {
+  let captured
+  globalThis.window = { __ModuleLoader__: { load(entry) { captured = entry } } }
+  await import('../client.js?test=' + Date.now())
+  const React = {
+    createElement() {}, Fragment: Symbol('Fragment'),
+    useState() {}, useEffect() {}, useMemo() {}, useCallback() {}, useRef() {},
+  }
+  const plugin = captured.factory(() => React)
+  const usage = { currency: 'CNY', symbol: '¥', rates: { USD: 1, CNY: 6.7038 } }
+  const entry = { cost: 14.09, calls: 1080 }
+  const quota = {
+    provider: 'ollama', status: 'ok',
+    windows: [
+      { id: 'monthly', unit: 'percent', remainingPercent: 94.5 },
+      { id: 'balance', unit: 'currency', remaining: 56.68656, currency: 'USD', allowance: 60 },
+    ],
+  }
+  const member = plugin.memberPriceOf(entry, quota, usage)
+  assert.ok(member)
+  // Pro: $20/月 ÷ $60 额度 = 1/3 价 → 14.09 × 20 / 60 ≈ ¥4.70
+  assert.ok(Math.abs(member.discount - 20 / 60) < 1e-9)
+  assert.ok(Math.abs(member.amount - 14.09 * 20 / 60) < 1e-9)
+  assert.equal(member.fee, 20)
+  assert.equal(member.allowance, 60)
+  assert.equal(member.currency, 'CNY')
+
+  // Max / Team allowances map to their own fees.
+  assert.ok(Math.abs(plugin.memberPriceOf(entry, { ...quota, windows: [{ unit: 'currency', remaining: 200, allowance: 300 }] }, usage).discount - 100 / 300) < 1e-9)
+  // Unknown allowance (no published plan fee) -> no member price.
+  assert.equal(plugin.memberPriceOf(entry, { ...quota, windows: [{ unit: 'currency', remaining: 5, allowance: 25 }] }, usage), null)
+  // No quota at all (Nexus) -> null, list price only.
+  assert.equal(plugin.memberPriceOf(entry, null, usage), null)
+  // No list cost -> nothing to discount.
+  assert.equal(plugin.memberPriceOf({ cost: 0, calls: 1 }, quota, usage), null)
+})
