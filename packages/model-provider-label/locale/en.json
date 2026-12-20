@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Model provider label",
+    "description": "Shows the provider name before the model name in the composer's model selector and model menu: a soft chip for third-party providers (such as Nexus or Ollama Cloud) and plain grey text for DeepSeek's own routes. Display only — it does not change model or reasoning-effort selection and has no settings. Paired with \"Full model name and reasoning effort\", the trigger grows to show the full name."
+  }
+}

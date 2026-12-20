@@ -10,6 +10,7 @@
 | [dsh-turn-speed](packages/turn-speed) | 每轮输出速度：生成中在「深度求索中，用时 …」右侧实时显示本轮整轮模型速度（tok/s），回复完成后在下方显示「本轮均速」并可展开明细；只算模型解码时间，不含工具调用与首字等待。 |
 | [dsh-model-selector-fit](packages/model-selector-fit) | 模型名与等级完整显示：让输入框的模型选择按钮按内容变宽，完整显示供应商标签、模型名和当前推理等级，不再被省略号截断。 |
 | [dsh-model-effort-memory](packages/model-effort-memory) | 模型推理等级记忆：记住每个模型上次手动选的推理等级，下次切回这个模型自动选回它；没选过的模型沿用默认等级。 |
+| [dsh-model-provider-label](packages/model-provider-label) | 模型供应商标签：在模型选择按钮和菜单里把供应商名显示在模型名前，第三方供应商用柔和的小标签，DeepSeek 官方路由用灰色文字（替代 dsh-model-provider-info 的自有实现）。 |
 
 之后会陆续加入更多插件。每个子目录都是一个独立的 DSH 组合包（bundle），可以单独安装。在 DSH 的「插件」页安装对应包名，或在终端运行：
 
@@ -20,6 +21,7 @@ dsh plugin --profile <profile> add dsh-channel-manager
 dsh plugin --profile <profile> add dsh-turn-speed
 dsh plugin --profile <profile> add dsh-model-selector-fit
 dsh plugin --profile <profile> add dsh-model-effort-memory
+dsh plugin --profile <profile> add dsh-model-provider-label
 ```
 
 把 `<profile>` 换成你的 profile 名（例如 `desktop`）。

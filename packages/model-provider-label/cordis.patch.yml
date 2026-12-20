@@ -1,0 +1,4 @@
+# dsh-model-provider-label: client-only plugin row.
+- insert:
+    - id: model-provider-label
+      name: 'dsh-model-provider-label'

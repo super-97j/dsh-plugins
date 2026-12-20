@@ -1,0 +1,54 @@
+{
+  "name": "dsh-model-provider-label",
+  "version": "0.1.0",
+  "description": "Shows the provider name in the composer's model selector before the model name, as a subtle chip for third-party routes and plain text for DeepSeek's own.",
+  "license": "MIT",
+  "author": "super-97j",
+  "type": "module",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "model-selector",
+    "provider-label"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/super-97j/dsh-plugins.git",
+    "directory": "packages/model-provider-label"
+  },
+  "homepage": "https://github.com/super-97j/dsh-plugins/tree/main/packages/model-provider-label#readme",
+  "bugs": {
+    "url": "https://github.com/super-97j/dsh-plugins/issues"
+  },
+  "engines": {
+    "dsh": "^0.3.0-rc.4"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-model-selection"
+      ]
+    }
+  }
+}
