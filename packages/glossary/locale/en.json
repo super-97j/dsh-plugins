@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Glossary",
+    "description": "Keep your own industry terms and names with explanations, aliases and extra notes, organised by category in a floating dictionary window with search, editing, and category management. Select text in a conversation and choose Add to glossary: the assistant proposes candidate terms, and nothing is saved until you edit, tick and confirm them. The assistant can also look up entries by keyword or category when relevant. Data stays in local DSH storage and is private to you."
+  }
+}

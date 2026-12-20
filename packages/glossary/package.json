@@ -1,0 +1,65 @@
+{
+  "name": "dsh-glossary",
+  "version": "0.1.0",
+  "description": "Keep your own industry terms and names with explanations in a categorised floating dictionary. Select text in a conversation and let the assistant propose candidates for you to edit and confirm before they are saved.",
+  "license": "MIT",
+  "author": "super-97j",
+  "type": "module",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "glossary",
+    "dictionary",
+    "terms",
+    "notes"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/super-97j/dsh-plugins.git",
+    "directory": "packages/glossary"
+  },
+  "homepage": "https://github.com/super-97j/dsh-plugins/tree/main/packages/glossary#readme",
+  "bugs": {
+    "url": "https://github.com/super-97j/dsh-plugins/issues"
+  },
+  "engines": {
+    "dsh": "^0.3.0-rc.4"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build-client.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12",
+    "lucide-react": "0.468.0"
+  }
+}
