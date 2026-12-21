@@ -443,3 +443,11 @@ test('measureRunningAnchor finds the visible running indicator and returns its t
     else globalThis.document = originalDocument
   }
 })
+
+test('sameAnchor keeps the previous anchor object when a frame leaves the chip in place', () => {
+  const pos = { left: 420, top: 614 }
+  assert.equal(plugin.sameAnchor(null, null), true)
+  assert.equal(plugin.sameAnchor(pos, { left: 420, top: 614 }), true)
+  assert.equal(plugin.sameAnchor(pos, { left: 420, top: 615 }), false)
+  assert.equal(plugin.sameAnchor(pos, null), false)
+})

@@ -571,6 +571,12 @@ window.__ModuleLoader__.load({
       return null
     }
 
+    /** Whether two anchor measurements point at the same spot. */
+    function sameAnchor(a, b) {
+      if (a === null || b === null) return a === b
+      return a.left === b.left && a.top === b.top
+    }
+
     /**
      * Ambient entry (registered in the composer dock so it receives the
      * session-scoped hooks; it renders nothing in the dock itself). Its one
@@ -594,19 +600,24 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         if (!running) return undefined
         let frame = 0
-        const measure = () => { setAnchor(measureRunningAnchor()) }
-        const schedule = () => {
-          if (frame !== 0) return
-          frame = window.requestAnimationFrame(() => { frame = 0; measure() })
+        const measure = () => {
+          const next = measureRunningAnchor()
+          setAnchor(prev => (sameAnchor(prev, next) ? prev : next))
+        }
+        // The running line moves while the reply streams (new lines above it,
+        // a growing duration, a reflow). Measuring only on scroll/resize or
+        // every half second leaves the fixed-position chip at its previous
+        // line for a moment. Follow it on every animation frame instead;
+        // equal anchors reuse the previous object so React bails out.
+        const follow = () => {
+          measure()
+          frame = window.requestAnimationFrame(follow)
         }
         measure()
-        window.addEventListener('scroll', schedule, true)
-        window.addEventListener('resize', schedule)
-        const timer = window.setInterval(() => { setNow(Date.now()); measure() }, LIVE_REFRESH_MS)
+        frame = window.requestAnimationFrame(follow)
+        const timer = window.setInterval(() => setNow(Date.now()), LIVE_REFRESH_MS)
         return () => {
           window.clearInterval(timer)
-          window.removeEventListener('scroll', schedule, true)
-          window.removeEventListener('resize', schedule)
           if (frame !== 0) window.cancelAnimationFrame(frame)
         }
       }, [running])
@@ -680,6 +691,7 @@ window.__ModuleLoader__.load({
       formatSeconds,
       readLiveReading,
       measureRunningAnchor,
+      sameAnchor,
     }
   },
 })
