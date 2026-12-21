@@ -294,6 +294,16 @@ window.__ModuleLoader__.load({
      * arguments again would double-count). A dispatched tool (`phase: 'start'`)
      * is not generation and contributes nothing.
      */
+    /** `step/start` time of the step a Chat snapshot node belongs to, if known. */
+    function stepStartTimeOf(node) {
+      const location = node !== null && typeof node === 'object' ? node.location : undefined
+      if (location === null || location === undefined || location.kind !== 'step') return null
+      const step = location.step
+      const start = step !== null && typeof step === 'object' ? step.start : undefined
+      const time = start !== null && typeof start === 'object' ? start.time : undefined
+      return typeof time === 'number' && Number.isFinite(time) && time > 0 ? time : null
+    }
+
     function readStreamingStep(snapshot) {
       if (snapshot === null || typeof snapshot !== 'object') return null
       const settled = new Set()
@@ -307,15 +317,33 @@ window.__ModuleLoader__.load({
       })
 
       const steps = new Map()
-      const addSource = (turn, step, time, counts, reportedTokens) => {
+      const addSource = (turn, step, time, counts, reportedTokens, stepStart, visibleTime) => {
         const key = String(turn) + ':' + String(step)
         let entry = steps.get(key)
         if (entry === undefined) {
-          entry = { turn, step, startTime: null, chars: 0, ascii: 0, wide: 0, reportedTokens: null }
+          entry = {
+            turn,
+            step,
+            startTime: null,
+            stepStartTime: null,
+            firstVisibleTime: null,
+            chars: 0,
+            ascii: 0,
+            wide: 0,
+            reportedTokens: null,
+          }
           steps.set(key, entry)
         }
         if (typeof time === 'number' && Number.isFinite(time) && time > 0) {
           entry.startTime = entry.startTime === null ? time : Math.min(entry.startTime, time)
+        }
+        if (typeof stepStart === 'number' && Number.isFinite(stepStart)) {
+          entry.stepStartTime = entry.stepStartTime === null ? stepStart : Math.min(entry.stepStartTime, stepStart)
+        }
+        if (typeof visibleTime === 'number' && Number.isFinite(visibleTime) && visibleTime > 0) {
+          entry.firstVisibleTime = entry.firstVisibleTime === null
+            ? visibleTime
+            : Math.min(entry.firstVisibleTime, visibleTime)
         }
         if (counts !== null) {
           entry.chars += counts.chars
@@ -334,7 +362,19 @@ window.__ModuleLoader__.load({
           const counts = countVisibleChars(data.blocks)
           const reported = reportedOutputTokens(data.usage)
           if (counts === null && reported === null) return
-          addSource(data.turn, data.step, data.time, counts, reported)
+          // With visible text or reasoning, data.time is the first visible
+          // chunk's time (the running step's first token). A step whose only
+          // content is tool-call arguments has no visible time: it still feeds
+          // the token estimate but does not claim a first-token time.
+          addSource(
+            data.turn,
+            data.step,
+            data.time,
+            counts,
+            reported,
+            stepStartTimeOf(node),
+            counts === null ? null : data.time,
+          )
           return
         }
         if (node.kind !== 'tool-call' || node.data === null || typeof node.data !== 'object') return
@@ -345,7 +385,7 @@ window.__ModuleLoader__.load({
         const counts = countArgumentChars(root.args) ?? { chars: 0, ascii: 0, wide: 0 }
         addTextCounts(counts, typeof root.name === 'string' ? root.name : '')
         if (counts.chars === 0) return
-        addSource(root.turn, root.step, root.time, counts, null)
+        addSource(root.turn, root.step, root.time, counts, null, stepStartTimeOf(node), null)
       })
 
       let best = null
@@ -439,11 +479,21 @@ window.__ModuleLoader__.load({
       const baseSteps = reading !== undefined && reading !== null
         && typeof reading.steps === 'number' && Number.isFinite(reading.steps)
         ? reading.steps : 0
+      const baseTtftMs = reading !== undefined && reading !== null
+        && typeof reading.ttftMs === 'number' && Number.isFinite(reading.ttftMs)
+        ? reading.ttftMs : null
+      const baseTtftSteps = reading !== undefined && reading !== null
+        && typeof reading.ttftSteps === 'number' && Number.isFinite(reading.ttftSteps)
+        ? reading.ttftSteps : 0
+      const baseTtftFirstMs = reading !== undefined && reading !== null
+        && typeof reading.ttftFirstMs === 'number' && Number.isFinite(reading.ttftFirstMs)
+        ? reading.ttftFirstMs : null
 
       let liveTokens = 0
       let reported = false
       let chars = 0
       let elapsedMs = 0
+      let stepTtftMs = null
       if (streaming !== null) {
         if (streaming.reportedTokens !== null) {
           liveTokens = streaming.reportedTokens
@@ -454,7 +504,24 @@ window.__ModuleLoader__.load({
         chars = streaming.chars
         // The streaming step's decode window: from its earliest output to now.
         elapsedMs = Math.max(0, now - streaming.startTime)
+        if (streaming.firstVisibleTime !== null && streaming.stepStartTime !== null) {
+          stepTtftMs = Math.max(0, streaming.firstVisibleTime - streaming.stepStartTime)
+        }
       }
+      let ttftSumMs = 0
+      let ttftCount = 0
+      if (baseTtftMs !== null && baseTtftSteps > 0) {
+        ttftSumMs = baseTtftMs * baseTtftSteps
+        ttftCount = baseTtftSteps
+      }
+      if (stepTtftMs !== null) {
+        ttftSumMs += stepTtftMs
+        ttftCount += 1
+      }
+      const ttftMs = ttftCount > 0 ? ttftSumMs / ttftCount : null
+      const ttftFirstMs = baseTtftSteps > 0
+        ? baseTtftFirstMs
+        : stepTtftMs
       const totalTokens = baseTokens + liveTokens
       const totalMs = baseMs + elapsedMs
       if (!(totalMs > 0) || !(totalTokens > 0)) return null
@@ -472,6 +539,9 @@ window.__ModuleLoader__.load({
         totalTokens,
         totalMs,
         tps: (totalTokens * 1000) / totalMs,
+        ttftMs,
+        ttftSteps: ttftCount,
+        ttftFirstMs,
       }
     }
 
@@ -683,6 +753,19 @@ window.__ModuleLoader__.load({
         h('dt', { key: 'live-decode-label' }, t('live.details.decode')),
         h('dd', { key: 'live-decode-value' }, t('unit.seconds', { value: formatSeconds(live.totalMs) })),
       ]
+      if (live.ttftMs !== null && live.ttftMs !== undefined) {
+        rows.push(
+          h('dt', { key: 'live-ttft-label' }, t('details.ttft')),
+          h('dd', { key: 'live-ttft-value' }, t('unit.seconds', { value: formatSeconds(live.ttftMs) })),
+        )
+      }
+      if (typeof live.ttftSteps === 'number' && live.ttftSteps > 1
+        && live.ttftFirstMs !== null && live.ttftFirstMs !== undefined) {
+        rows.push(
+          h('dt', { key: 'live-ttft-first-label' }, t('details.ttftFirst')),
+          h('dd', { key: 'live-ttft-first-value' }, t('unit.seconds', { value: formatSeconds(live.ttftFirstMs) })),
+        )
+      }
       if (live.baseSteps > 0) {
         rows.push(
           h('dt', { key: 'live-settled-label' }, t('live.details.settled')),

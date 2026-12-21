@@ -206,17 +206,18 @@ function snapshotFromNodes(nodes) {
   }
 }
 
-function openTurnLocation(turn = 2, startTime = 10000) {
+function openTurnLocation(turn = 2, startTime = 10000, stepStartTime = null) {
   return {
     kind: 'step',
     turn: { turn, status: 'open', start: { time: startTime }, steps: [] },
+    ...(stepStartTime === null ? {} : { step: { start: { time: stepStartTime } } }),
   }
 }
 
-function runningAssistant({ blocks, time = 10000, turn = 2, step = 3, usage }) {
+function runningAssistant({ blocks, time = 10000, turn = 2, step = 3, usage, stepStartTime = null }) {
   const data = { status: 'running', turn, step, time, blocks }
   if (usage !== undefined) data.usage = usage
-  return { kind: 'assistant-step', data, location: openTurnLocation(turn) }
+  return { kind: 'assistant-step', data, location: openTurnLocation(turn, 10000, stepStartTime) }
 }
 
 function fakeArgs(fields) {
@@ -242,7 +243,8 @@ const openView = {
   turns: {
     2: {
       tps: null, estimated: false, tokens: 100, windowMs: 1000, outputTokens: 100,
-      ttftMs: 500, steps: 1, startTime: 10000, endTime: null, wallMs: null, wallTps: null,
+      ttftMs: 800, ttftFirstMs: 800, ttftSteps: 1,
+      steps: 1, startTime: 10000, endTime: null, wallMs: null, wallTps: null,
     },
   },
 }
@@ -415,6 +417,7 @@ test('clicking the live chip expands its live details panel, and clicking again 
   const snapshot = snapshotFromNodes([
     runningAssistant({
       time: 10000,
+      stepStartTime: 8000,
       blocks: [{ kind: 'text', text: 'hello' }, { kind: 'reasoning', text: '你好' }],
     }),
   ])
@@ -441,6 +444,10 @@ test('clicking the live chip expands its live details panel, and clicking again 
     assert.match(text, /103/)
     assert.match(text, /模型解码时间（本轮累计）/)
     assert.match(text, /3\.00 秒/)
+    assert.match(text, /平均首字延迟/)
+    assert.match(text, /1\.40 秒/)
+    assert.match(text, /第一步首字延迟/)
+    assert.match(text, /0\.80 秒/)
     assert.match(text, /已结算步骤/)
     assert.match(text, /1 步 · 100 tokens · 1\.00 秒/)
     assert.match(text, /正在生成的步骤/)
@@ -456,6 +463,32 @@ test('clicking the live chip expands its live details panel, and clicking again 
   } finally {
     Date.now = originalNow
   }
+})
+
+test('the live reading carries TTFT: settled average plus the streaming step', () => {
+  const snapshot = snapshotFromNodes([
+    runningAssistant({ time: 10000, stepStartTime: 8000, blocks: [{ kind: 'text', text: 'hello' }] }),
+  ])
+  const live = plugin.readLiveReading(snapshot, openView, 12000)
+  assert.equal(live.ttftSteps, 2)
+  assert.equal(live.ttftMs, 1400)
+  assert.equal(live.ttftFirstMs, 800)
+
+  // A snapshot without the step's location cannot time the streaming step:
+  // the settled average from the host projection is still shown.
+  const noLocation = snapshotFromNodes([
+    runningAssistant({ time: 10000, blocks: [{ kind: 'text', text: 'hello' }] }),
+  ])
+  const withoutStepStart = plugin.readLiveReading(noLocation, openView, 12000)
+  assert.equal(withoutStepStart.ttftSteps, 1)
+  assert.equal(withoutStepStart.ttftMs, 800)
+  assert.equal(withoutStepStart.ttftFirstMs, 800)
+
+  // A tool-call-only streaming step claims no visible first token.
+  const argsOnly = snapshotFromNodes([preparingTool({ fields: { q: 'hello' }, time: 9000 })])
+  const noStreamingTtft = plugin.readLiveReading(argsOnly, openView, 12000)
+  assert.equal(noStreamingTtft.ttftSteps, 1)
+  assert.equal(noStreamingTtft.ttftMs, 800)
 })
 
 test('the live details panel stays in the viewport and opens upwards near the bottom', () => {
