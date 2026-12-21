@@ -389,18 +389,114 @@ test('the live entry portals a fixed chip just after the running indicator', () 
     hookStores.live.states = []
     const out = liveComponent(liveProps(snapshot, openView, { anchor: { left: 520, top: 310 } }))
     assert.equal(out.type, 'portal')
-    const chip = out.children[0]
+    const wrap = out.children[0]
+    assert.equal(wrap.props.className, 'dsh-turn-speed-live-wrap')
+    assert.equal(wrap.props.style.left, '520px')
+    assert.equal(wrap.props.style.top, '310px')
+    const chip = wrap.children[0]
+    assert.equal(chip.type, 'button')
     assert.equal(chip.props.className, 'dsh-turn-speed-live')
     assert.equal(chip.props['data-turn-speed-live'], 'estimated')
-    assert.equal(chip.props.style.left, '520px')
-    assert.equal(chip.props.style.top, '310px')
+    assert.equal(chip.props['aria-expanded'], false)
+    assert.equal(chip.props['aria-controls'], 'dsh-turn-speed-live-details-2')
     assert.match(chip.props.title, /本轮实时均速 ≈34\.3 tok\/s/)
     assert.match(chip.props.title, /≈103 输出 tokens ÷ 3\.00 秒模型解码时间/)
     assert.match(chip.props.title, /已结算 1 步：100 tokens/)
     assert.match(chip.props.title, /正在生成 ≈3 tokens/)
+    assert.match(chip.props.title, /点击展开实时速度明细/)
     assert.match(collectText(chip), /≈34\.3 tok\/s/)
+    assert.equal(wrap.children[1], null)
   } finally {
     Date.now = originalNow
+  }
+})
+
+test('clicking the live chip expands its live details panel, and clicking again folds it', () => {
+  const snapshot = snapshotFromNodes([
+    runningAssistant({
+      time: 10000,
+      blocks: [{ kind: 'text', text: 'hello' }, { kind: 'reasoning', text: '你好' }],
+    }),
+  ])
+  const originalNow = Date.now
+  Date.now = () => 12000
+  try {
+    activeStore = hookStores.live
+    activeStore.index = 0
+    hookStores.live.states = []
+    const first = liveComponent(liveProps(snapshot, openView, { anchor: { left: 520, top: 310 } }))
+    first.children[0].children[0].props.onClick()
+    activeStore.index = 0
+    const open = liveComponent(liveProps(snapshot, openView))
+    const openWrap = open.children[0]
+    const openChip = openWrap.children[0]
+    assert.equal(openChip.props['aria-expanded'], true)
+    assert.match(openChip.props.title, /点击收起实时速度明细/)
+    const panel = openWrap.children[1]
+    assert.equal(panel.props.id, 'dsh-turn-speed-live-details-2')
+    assert.equal(panel.props.style.left, '520px')
+    assert.equal(panel.props.style.top, '324px')
+    const text = collectText(panel)
+    assert.match(text, /本轮已计入的输出 tokens/)
+    assert.match(text, /103/)
+    assert.match(text, /模型解码时间（本轮累计）/)
+    assert.match(text, /3\.00 秒/)
+    assert.match(text, /已结算步骤/)
+    assert.match(text, /1 步 · 100 tokens · 1\.00 秒/)
+    assert.match(text, /正在生成的步骤/)
+    assert.match(text, /≈3 tokens · 2\.00 秒/)
+    assert.match(text, /模型步数（本轮）/)
+    assert.match(text, /口径：/)
+
+    openChip.props.onClick()
+    activeStore.index = 0
+    const closed = liveComponent(liveProps(snapshot, openView))
+    assert.equal(closed.children[0].children[0].props['aria-expanded'], false)
+    assert.equal(closed.children[0].children[1], null)
+  } finally {
+    Date.now = originalNow
+  }
+})
+
+test('the live details panel stays in the viewport and opens upwards near the bottom', () => {
+  const snapshot = snapshotFromNodes([
+    runningAssistant({
+      time: 10000,
+      blocks: [{ kind: 'text', text: 'hello' }, { kind: 'reasoning', text: '你好' }],
+    }),
+  ])
+  const originalNow = Date.now
+  const originalWidth = globalThis.window.innerWidth
+  const originalHeight = globalThis.window.innerHeight
+  Date.now = () => 12000
+  try {
+    globalThis.window.innerWidth = 800
+    globalThis.window.innerHeight = 700
+    activeStore = hookStores.live
+    activeStore.index = 0
+    hookStores.live.states = []
+    const first = liveComponent(liveProps(snapshot, openView, { anchor: { left: 520, top: 310 } }))
+    first.children[0].children[0].props.onClick()
+    activeStore.index = 0
+    const out = liveComponent(liveProps(snapshot, openView))
+    const panel = out.children[0].children[1]
+    assert.equal(panel.props.style.left, '348px')
+    assert.equal(panel.props.style.top, '324px')
+    assert.equal(panel.props.style.transform, undefined)
+
+    globalThis.window.innerHeight = 400
+    activeStore.index = 0
+    const nearBottom = liveComponent(liveProps(snapshot, openView))
+    const above = nearBottom.children[0].children[1]
+    assert.equal(above.props.style.left, '348px')
+    assert.equal(above.props.style.top, '298px')
+    assert.equal(above.props.style.transform, 'translateY(-100%)')
+  } finally {
+    Date.now = originalNow
+    if (originalWidth === undefined) delete globalThis.window.innerWidth
+    else globalThis.window.innerWidth = originalWidth
+    if (originalHeight === undefined) delete globalThis.window.innerHeight
+    else globalThis.window.innerHeight = originalHeight
   }
 })
 

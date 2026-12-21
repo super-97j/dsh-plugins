@@ -46,6 +46,17 @@ window.__ModuleLoader__.load({
       'live.settled': '已结算 {steps} 步：{tokens} tokens',
       'live.streaming': '正在生成 ≈{tokens} tokens',
       'live.note': '整轮累计的模型速度：本轮所有步骤计入速度的输出 tokens ÷ 模型解码时间（首字 → 消息完成），不含首字等待与工具调用。每 0.5 秒刷新；正在生成的步骤按已输出字符估算，结算后以提供商上报的 tokens 为准。',
+      'live.expand': '点击展开实时速度明细',
+      'live.collapse': '点击收起实时速度明细',
+      'live.details.tokens': '本轮已计入的输出 tokens',
+      'live.details.decode': '模型解码时间（本轮累计）',
+      'live.details.settled': '已结算步骤',
+      'live.details.settledValue': '{steps} 步 · {tokens} tokens · {seconds} 秒',
+      'live.details.streaming': '正在生成的步骤',
+      'live.details.streamingValueReported': '{tokens} tokens · {seconds} 秒',
+      'live.details.streamingValueEstimated': '≈{tokens} tokens · {seconds} 秒',
+      'live.details.steps': '模型步数（本轮）',
+      'live.details.note': '口径：本轮已计入的输出 tokens ÷ 模型解码时间，不含首字等待与工具调用。正在生成的一步按已输出字符估算 tokens，结算后以提供商上报为准。',
     }
     const en = {
       label: 'Turn average',
@@ -75,6 +86,17 @@ window.__ModuleLoader__.load({
       'live.settled': '{steps} settled steps: {tokens} tokens',
       'live.streaming': '≈{tokens} tokens streaming',
       'live.note': 'Whole-turn cumulative model speed: counted output tokens of all steps ÷ model decode time (first token → completed message), excluding first-token wait and tool calls. Refreshes every 0.5 s; the streaming step is estimated from emitted characters and replaced by the provider-reported tokens when it settles.',
+      'live.expand': 'Click to show the live speed details',
+      'live.collapse': 'Click to hide the live speed details',
+      'live.details.tokens': 'Counted output tokens so far',
+      'live.details.decode': 'Model decode time (turn so far)',
+      'live.details.settled': 'Settled steps',
+      'live.details.settledValue': '{steps} steps · {tokens} tokens · {seconds} s',
+      'live.details.streaming': 'Streaming step',
+      'live.details.streamingValueReported': '{tokens} tokens · {seconds} s',
+      'live.details.streamingValueEstimated': '≈{tokens} tokens · {seconds} s',
+      'live.details.steps': 'Model steps (turn so far)',
+      'live.details.note': 'Basis: counted output tokens so far ÷ model decode time, excluding first-token waits and tool calls. The streaming step is estimated from emitted characters and replaced by provider-reported tokens when it settles.',
     }
 
     const css = [
@@ -92,9 +114,16 @@ window.__ModuleLoader__.load({
       '.dsh-turn-speed-grid dt{color:var(--dsw-alias-label-tertiary)}',
       '.dsh-turn-speed-grid dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}',
       '.dsh-turn-speed-note{margin:0;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}',
-      '.dsh-turn-speed-live{position:fixed;z-index:2;display:inline-flex;align-items:center;gap:5px;margin:0;padding:0;border:none;background:transparent;color:var(--dsw-alias-label-deep-diving,var(--dsw-alias-label-secondary));font-family:inherit;font-size:calc(var(--dsh-content-font-size,14px) - 2px);line-height:calc(22px + var(--dsh-content-font-delta,0px));font-variant-numeric:tabular-nums;white-space:nowrap;transform:translateY(-50%);cursor:default}',
+      '.dsh-turn-speed-live-wrap{position:fixed;z-index:60;width:0;height:0}',
+      '.dsh-turn-speed-live{position:absolute;left:0;top:0;display:inline-flex;align-items:center;gap:5px;margin:0;padding:0;border:none;background:transparent;color:var(--dsw-alias-label-deep-diving,var(--dsw-alias-label-secondary));font-family:inherit;font-size:calc(var(--dsh-content-font-size,14px) - 2px);line-height:calc(22px + var(--dsh-content-font-delta,0px));font-variant-numeric:tabular-nums;white-space:nowrap;transform:translateY(-50%);cursor:pointer}',
+      '@media (hover: hover){.dsh-turn-speed-live:hover{background:var(--dsw-alias-interactive-bg-hover);border-radius:var(--dsw-radius-sm)}}',
+      '.dsh-turn-speed-live:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
       '.dsh-turn-speed-live svg{width:14px;height:14px;flex:none}',
+      '.dsh-turn-speed-live .dsh-turn-speed-chevron{width:12px;height:12px;opacity:.75;transition:transform 120ms ease}',
+      '.dsh-turn-speed-live[aria-expanded="true"] .dsh-turn-speed-chevron{transform:rotate(180deg)}',
+      '@media (prefers-reduced-motion: reduce){.dsh-turn-speed-live .dsh-turn-speed-chevron{transition:none}}',
       '.dsh-turn-speed-live-value{opacity:.92}',
+      '.dsh-turn-speed-live-details{position:fixed;z-index:3;width:max-content;max-width:min(440px,calc(100vw - 24px));max-height:min(70vh,520px);overflow:auto;font-size:12px;font-weight:400;line-height:18px}',
     ].join('')
 
     /** One decimal below 100 tok/s, whole tokens from there on. */
@@ -596,9 +625,13 @@ window.__ModuleLoader__.load({
       const Portal = typeof props.useDocumentPortal === 'function' ? props.useDocumentPortal() : null
       const [now, setNow] = React.useState(() => Date.now())
       const [anchor, setAnchor] = React.useState(null)
+      const [open, setOpen] = React.useState(false)
 
       React.useEffect(() => {
-        if (!running) return undefined
+        if (!running) {
+          setOpen(false)
+          return undefined
+        }
         let frame = 0
         const measure = () => {
           const next = measureRunningAnchor()
@@ -641,18 +674,90 @@ window.__ModuleLoader__.load({
         tipLines.push(t('live.streaming', { tokens: formatCount(live.liveTokens) }))
       }
       tipLines.push(t('live.note'))
+      tipLines.push(open ? t('live.collapse') : t('live.expand'))
       const tip = tipLines.join('\n')
 
+      const rows = [
+        h('dt', { key: 'live-tokens-label' }, t('live.details.tokens')),
+        h('dd', { key: 'live-tokens-value' }, formatCount(live.totalTokens)),
+        h('dt', { key: 'live-decode-label' }, t('live.details.decode')),
+        h('dd', { key: 'live-decode-value' }, t('unit.seconds', { value: formatSeconds(live.totalMs) })),
+      ]
+      if (live.baseSteps > 0) {
+        rows.push(
+          h('dt', { key: 'live-settled-label' }, t('live.details.settled')),
+          h('dd', { key: 'live-settled-value' }, t('live.details.settledValue', {
+            steps: live.baseSteps,
+            tokens: formatCount(live.baseTokens),
+            seconds: formatSeconds(live.baseMs),
+          })),
+        )
+      }
+      if (live.streaming && live.liveTokens > 0) {
+        rows.push(
+          h('dt', { key: 'live-streaming-label' }, t('live.details.streaming')),
+          h('dd', { key: 'live-streaming-value' }, t(
+            live.reported ? 'live.details.streamingValueReported' : 'live.details.streamingValueEstimated',
+            {
+              tokens: formatCount(live.liveTokens),
+              seconds: formatSeconds(live.elapsedMs),
+            },
+          )),
+        )
+      }
+      rows.push(
+        h('dt', { key: 'live-steps-label' }, t('live.details.steps')),
+        h('dd', { key: 'live-steps-value' }, String(live.baseSteps + (live.streaming ? 1 : 0))),
+      )
+
+      const panelId = 'dsh-turn-speed-live-details-' + String(live.turn)
+      // Keep the panel inside the viewport when the chip sits near its right edge.
+      let panelLeft = anchor.left
+      if (typeof window !== 'undefined' && typeof window.innerWidth === 'number' && window.innerWidth > 0) {
+        const maxPanelWidth = Math.min(440, window.innerWidth - 24)
+        panelLeft = Math.max(8, Math.min(anchor.left, window.innerWidth - maxPanelWidth - 12))
+      }
+      // The running line usually sits just above the composer, so there is no
+      // room below it. Open the panel upwards there (it would both fall off
+      // the viewport bottom and sit under the composer seat); a line near the
+      // top of the viewport keeps the panel below the chip.
+      const viewportHeight = typeof window !== 'undefined' && typeof window.innerHeight === 'number'
+        ? window.innerHeight
+        : 0
+      const openUp = viewportHeight > 0 && anchor.top > viewportHeight - 240
+      const panelStyle = openUp
+        ? { left: panelLeft + 'px', top: anchor.top - 12 + 'px', transform: 'translateY(-100%)' }
+        : { left: panelLeft + 'px', top: anchor.top + 14 + 'px' }
+
       return h(Portal, { key: 'turn-speed-live' },
-        h('span', {
-          className: 'dsh-turn-speed-live',
-          title: tip,
-          'aria-label': tip.replace(/\n/g, '; '),
-          'data-turn-speed-live': live.reported ? 'reported' : live.streaming ? 'estimated' : 'settled',
+        h('div', {
+          className: 'dsh-turn-speed-live-wrap',
           style: { left: anchor.left + 'px', top: anchor.top + 'px' },
         },
-          h(GaugeIcon, { key: 'icon' }),
-          h('span', { className: 'dsh-turn-speed-live-value', key: 'value' }, '≈' + t('speed', { value: speed })),
+          h('button', {
+            type: 'button',
+            className: 'dsh-turn-speed-live',
+            title: tip,
+            'aria-label': tip.replace(/\n/g, '; '),
+            'aria-expanded': open,
+            'aria-controls': panelId,
+            'data-turn-speed-live': live.reported ? 'reported' : live.streaming ? 'estimated' : 'settled',
+            onClick: () => setOpen(value => !value),
+          },
+            h(GaugeIcon, { key: 'icon' }),
+            h('span', { className: 'dsh-turn-speed-live-value', key: 'value' }, '≈' + t('speed', { value: speed })),
+            h(ChevronIcon, { key: 'chevron' }),
+          ),
+          open
+            ? h('div', {
+              id: panelId,
+              className: 'dsh-turn-speed-details dsh-turn-speed-live-details',
+              style: panelStyle,
+            },
+              h('dl', { className: 'dsh-turn-speed-grid' }, rows),
+              h('p', { className: 'dsh-turn-speed-note' }, t('live.details.note')),
+            )
+            : null,
         ),
       )
     }
