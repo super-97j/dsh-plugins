@@ -14,7 +14,7 @@
 
 /** Projection key and the persisted-state generation. */
 export const TURN_SPEED_KEY = 'turnSpeed'
-const STATE_VERSION = 3
+const STATE_VERSION = 4
 
 /** A finite non-negative number, or null for anything else. */
 function measure(value) {
@@ -109,6 +109,8 @@ function emptyTurn() {
     ttftCount: 0,
     /** First recorded step's first-token latency (kept for reference). */
     ttftFirstMs: null,
+    /** Per-step first-token latency in ms, keyed by the step number. */
+    stepTtfts: {},
     /** `turn/start` timestamp: the round begins when the model starts on the prompt. */
     startTime: null,
     /** `turn/end` timestamp; null while the turn is still running. */
@@ -125,6 +127,14 @@ function emptyState() {
 function readTurn(value) {
   const cell = record(value)
   if (cell === null) throw new Error('turnSpeed: a turn accumulator is not an object')
+  const stepTtfts = {}
+  const storedStepTtfts = record(cell.stepTtfts)
+  if (storedStepTtfts !== null) {
+    for (const step of Object.keys(storedStepTtfts)) {
+      const ms = measure(storedStepTtfts[step])
+      if (ms !== null) stepTtfts[step] = ms
+    }
+  }
   return {
     steps: count(cell.steps),
     tokens: measure(cell.tokens) ?? 0,
@@ -135,6 +145,7 @@ function readTurn(value) {
     ttftSumMs: measure(cell.ttftSumMs) ?? 0,
     ttftCount: count(cell.ttftCount),
     ttftFirstMs: measure(cell.ttftFirstMs),
+    stepTtfts,
     startTime: measure(cell.startTime),
     endTime: measure(cell.endTime),
   }
@@ -223,6 +234,7 @@ export function foldEvent(state, event) {
         next.ttftSumMs = previous.ttftSumMs + ttftMs
         next.ttftCount = previous.ttftCount + 1
         next.ttftFirstMs = previous.ttftFirstMs ?? ttftMs
+        next.stepTtfts = { ...previous.stepTtfts, [String(open.step)]: ttftMs }
         if (tokens !== null) {
           next.decodeMs = previous.decodeMs + Math.max(0, event.time - first)
           next.decodeTokens = previous.decodeTokens + tokens
@@ -270,6 +282,7 @@ function readingOf(accumulator) {
     ttftMs: accumulator.ttftCount > 0 ? accumulator.ttftSumMs / accumulator.ttftCount : null,
     ttftFirstMs: accumulator.ttftFirstMs,
     ttftSteps: accumulator.ttftCount,
+    stepTtfts: { ...accumulator.stepTtfts },
     steps: accumulator.steps,
     startTime: accumulator.startTime,
     endTime: accumulator.endTime,
@@ -298,6 +311,14 @@ function readView(value) {
   for (const key of Object.keys(source)) {
     const item = record(source[key])
     if (item === null) throw new Error('turnSpeed: a turn reading is not an object')
+    const stepTtfts = {}
+    const storedStepTtfts = record(item.stepTtfts)
+    if (storedStepTtfts !== null) {
+      for (const step of Object.keys(storedStepTtfts)) {
+        const ms = measure(storedStepTtfts[step])
+        if (ms !== null) stepTtfts[step] = ms
+      }
+    }
     turns[key] = {
       tps: measure(item.tps),
       estimated: item.estimated === true,
@@ -307,6 +328,7 @@ function readView(value) {
       ttftMs: measure(item.ttftMs),
       ttftFirstMs: measure(item.ttftFirstMs),
       ttftSteps: count(item.ttftSteps),
+      stepTtfts,
       steps: count(item.steps),
       startTime: measure(item.startTime),
       endTime: measure(item.endTime),

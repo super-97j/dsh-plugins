@@ -16,6 +16,9 @@ const hookStores = {
 let activeStore = hookStores.badge
 
 const fakeReact = {
+  useRef(initial) {
+    return { current: initial }
+  },
   useState(initial) {
     const store = activeStore
     const index = store.index++
@@ -43,6 +46,7 @@ function translate(dict) {
 
 let component
 let liveComponent
+let ttftComponent
 let localeDicts
 
 function render(reading, { dict = localeDicts.zh, turn = 1 } = {}) {
@@ -85,17 +89,22 @@ test('the client module registers its loader id and both slot entries', () => {
     },
   }
   plugin.apply(ctx)
-  assert.deepEqual(slotNames, ['conversation.chat.turnTail', 'conversation.composer.dock'])
-  assert.equal(registrations.length, 2)
+  assert.deepEqual(slotNames, ['conversation.chat.turnTail', 'conversation.composer.dock', 'conversation.composer.dock'])
+  assert.equal(registrations.length, 3)
   const tail = registrations.find(entry => entry.options.id === 'turn-speed')
   const live = registrations.find(entry => entry.options.id === 'turn-speed-live')
+  const ttft = registrations.find(entry => entry.options.id === 'turn-speed-ttft')
   assert.equal(tail.options.name, 'conversation.chat.turnTail')
   assert.equal(tail.options.locale, 'turnSpeed')
   assert.equal(live.options.name, 'conversation.composer.dock')
   assert.equal(live.options.order, 2)
   assert.equal(live.options.locale, 'turnSpeed')
+  assert.equal(ttft.options.name, 'conversation.composer.dock')
+  assert.equal(ttft.options.order, 3)
+  assert.equal(ttft.options.locale, 'turnSpeed')
   component = tail.component
   liveComponent = live.component
+  ttftComponent = ttft.component
   assert.equal(dictionaries.ns, 'turnSpeed')
   assert.equal(typeof dictionaries.value.zh.label, 'string')
   assert.equal(typeof dictionaries.value.en.speed, 'string')
@@ -112,6 +121,8 @@ test('screen numbers are formatted consistently', () => {
   assert.equal(plugin.formatCount(1234567), '1,234,567')
   assert.equal(plugin.formatSeconds(500), '0.50')
   assert.equal(plugin.formatSeconds(12800), '12.8')
+  assert.equal(plugin.formatTtft(820), '0.82s')
+  assert.equal(plugin.formatTtft(12800), '12.8s')
 })
 
 const settledReading = {
@@ -550,6 +561,81 @@ test('the live entry hides when the session is not running or the indicator is m
   } finally {
     Date.now = originalNow
   }
+})
+
+test('ttftOfAssistantNode reads the settled per-step map and the running step latency', () => {
+  const settled = {
+    kind: 'assistant-step',
+    data: { status: 'settled', turn: 2, step: 3, time: 12000, blocks: [{ kind: 'reasoning', text: '嗯' }] },
+    location: openTurnLocation(2, 10000, 8000),
+  }
+  const view = { turns: { 2: { stepTtfts: { 3: 820 } } } }
+  assert.equal(plugin.ttftOfAssistantNode(settled, view), 820)
+  // A settled row's `time` is the message assembly time, not a first token:
+  // without the host map there is nothing honest to show.
+  assert.equal(plugin.ttftOfAssistantNode(settled, openView), null)
+
+  const running = runningAssistant({
+    time: 10820,
+    stepStartTime: 10000,
+    blocks: [{ kind: 'reasoning', text: '嗯' }],
+  })
+  const observed = new Map()
+  assert.equal(plugin.ttftOfAssistantNode(running, openView, observed), 820)
+  // The live reading bridges the moment a step settles before the Host's
+  // per-step map arrives (e.g. a hot-reloaded client against an older Host).
+  assert.equal(plugin.ttftOfAssistantNode(settled, openView, observed), 820)
+  assert.equal(plugin.ttftOfAssistantNode(settled, openView, new Map()), null)
+  assert.equal(plugin.ttftOfAssistantNode(
+    runningAssistant({ time: 10820, blocks: [{ kind: 'reasoning', text: '嗯' }] }),
+    openView,
+  ), null)
+  assert.equal(plugin.ttftOfAssistantNode({ kind: 'user', data: {} }, view), null)
+})
+
+test('syncReasoningTtft labels each visible thinking header and clears stale labels', () => {
+  const attrs = {}
+  const header = {
+    attrs,
+    setAttribute(name, value) { attrs[name] = value },
+    removeAttribute(name) { delete attrs[name] },
+  }
+  const root = {
+    attrs: {},
+    closest(selector) {
+      return selector === '[data-chat-node-key]' ? { getAttribute: () => 'key-1' } : null
+    },
+    querySelector(selector) {
+      return selector === '[data-disclosure-header]' ? header : null
+    },
+    setAttribute(name, value) { this.attrs[name] = value },
+    removeAttribute(name) { delete this.attrs[name] },
+  }
+  const doc = {
+    querySelectorAll(selector) { return selector === '[data-variant="think"]' ? [root] : [] },
+  }
+  const settled = {
+    kind: 'assistant-step',
+    data: { status: 'settled', turn: 2, step: 3, time: 12000, blocks: [{ kind: 'reasoning', text: '嗯' }] },
+    location: openTurnLocation(2, 10000),
+  }
+  const snapshot = { nodes: { get: key => (key === 'key-1' ? settled : undefined) } }
+  const view = { turns: { 2: { stepTtfts: { 3: 820 } } } }
+  assert.equal(plugin.syncReasoningTtft(doc, snapshot, view, translate(localeDicts.zh)), 1)
+  assert.equal(root.attrs['data-turn-speed-ttft'], 'TTFT 0.82s')
+  assert.equal(header.attrs['data-turn-speed-ttft'], 'TTFT 0.82s')
+  assert.match(attrs.title, /本次模型连接的首字耗时/)
+
+  const missing = { nodes: { get: () => undefined } }
+  assert.equal(plugin.syncReasoningTtft(doc, missing, view, translate(localeDicts.zh)), 0)
+  assert.equal(root.attrs['data-turn-speed-ttft'], undefined)
+  assert.equal(header.attrs['data-turn-speed-ttft'], undefined)
+  assert.equal(attrs.title, undefined)
+})
+
+test('the TTFT entry mounts silently and renders nothing in the dock', () => {
+  const snapshot = snapshotFromNodes([])
+  assert.equal(ttftComponent(liveProps(snapshot, openView)), null)
 })
 
 test('measureRunningAnchor finds the visible running indicator and returns its text end', () => {

@@ -93,6 +93,7 @@ test('multi-step turns weight by tokens and exclude the gap between steps', () =
   assert.equal(reading.ttftMs, 200)
   assert.equal(reading.ttftFirstMs, 100)
   assert.equal(reading.ttftSteps, 2)
+  assert.deepEqual(reading.stepTtfts, { 1: 100, 2: 300 })
 })
 
 test('the first token can come from the settled message stream when no attempt exists', () => {
@@ -204,8 +205,14 @@ test('the persisted state and outgoing view round-trip through their schema seat
   assert.deepEqual(wire, view)
   assert.equal(view.turns['1'].wallMs, 2300)
   assert.equal(view.turns['1'].wallTps, (100 * 1000) / 2300)
+  assert.deepEqual(view.turns['1'].stepTtfts, { 1: 200 })
   assert.throws(() => turnSpeedProjection.stateSchema.parse({ turns: null }))
   assert.equal(turnSpeedProjection.key, TURN_SPEED_KEY)
+
+  // A persisted accumulator from before per-step TTFT existed still parses.
+  const legacyState = JSON.parse(JSON.stringify(state))
+  delete legacyState.turns['1'].stepTtfts
+  assert.deepEqual(turnSpeedProjection.stateSchema.parse(legacyState).turns['1'].stepTtfts, {})
 })
 
 test('apply registers the projection on the sessionProjections service', () => {
@@ -216,7 +223,7 @@ test('apply registers the projection on the sessionProjections service', () => {
     },
   })
   assert.equal(registered.key, 'turnSpeed')
-  assert.equal(registered.stateVersion, 3)
+  assert.equal(registered.stateVersion, 4)
   assert.equal(typeof registered.apply, 'function')
   assert.equal(typeof registered.wire.view, 'function')
 })

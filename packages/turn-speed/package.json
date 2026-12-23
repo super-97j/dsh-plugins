@@ -1,7 +1,7 @@
 {
   "name": "dsh-turn-speed",
   "version": "0.1.0",
-  "description": "Shows the whole turn's live model output speed beside the running status line and the turn average below the reply (decode time only, tool time excluded).",
+  "description": "Shows the whole turn's live model output speed beside the running status line, the turn average below the reply, and each reasoning step's TTFT before \"Think\" (decode time only, tool time excluded).",
   "license": "MIT",
   "author": "super-97j",
   "type": "module",
@@ -23,7 +23,7 @@
     "url": "https://github.com/super-97j/dsh-plugins/issues"
   },
   "engines": {
-    "dsh": "^0.3.0-rc.4"
+    "dsh": "^0.4.0-alpha.1"
   },
   "exports": {
     ".": "./index.js",

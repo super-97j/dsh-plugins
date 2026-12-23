@@ -4,6 +4,7 @@
 
 - **生成过程中**：在「深度求索中，用时 24秒 …」这一行的右侧实时显示 `≈41.7 tok/s`，每 0.5 秒刷新，整轮累计；点一下实时读数（或键盘聚焦后按 Enter / 空格）也能展开 / 收起明细，看本轮已计入的输出 tokens、模型解码时间、已结算步骤、正在生成的步骤和模型步数。
 - **回复完成后**：实时读数消失，回复下方出现「本轮均速 96.4 tok/s」，点开可以看本轮输出 tokens、模型解码时间、首字延迟、步数，以及仅供参照的整轮用时。
+- **每条「思考」前**：直接显示这次模型连接的首字延迟 `TTFT 0.82s`（从该步发起请求到收到第一个 token）。每一步单独计算，生成中一出现思考就显示，完成后保留；悬停可看完整说明。
 
 ## 口径：只算模型速度，不含工具
 
@@ -14,6 +15,7 @@
 - 一轮可能包含多个模型步骤（工具调用会把一轮拆成多次请求）。速度按 token 加权：所有计入步骤的 tokens 之和 ÷ 这些步骤的解码时间之和。逐步平均会让短步骤权重偏高，所以不用。
 - 计入速度要求该步同时有首 token 时刻和提供商上报的 `outputTokens`；不满足的步骤不进分子分母，但仍在明细里与计入值区分（「本轮上报输出 tokens」）。
 - **首字延迟**是本轮所有记录到首字的步骤的算术平均：每步 `firstTokenTime − step/start` 相加再除以步数。明细里同时列出「第一步首字延迟」作参照；没记录到首字的步骤不参与平均，若一步都没有则省略该项。
+- 每步的首字延迟同时单独保存在 `stepTtfts`（step → 毫秒），供该步的「思考」行前缀直接读取；「思考」行的实时值与完成后的读数口径一致：`firstTokenTime − step/start`。
 - 一步首 token 都没有记录到时，解码均速退回整步耗时估算并标 `≈`（此时数值是下界）。
 
 ## 实时读数是整轮的，不是单次模型调用的
@@ -39,7 +41,7 @@
 
 ## 安装与兼容
 
-- 需要 DSH `^0.3.0-rc.4`（`engines.dsh`）；在桌面版 `0.3.0-rc.4` 上编写。
+- 需要 DSH `^0.4.0-alpha.1`（`engines.dsh`）；原在桌面版 `0.3.0-rc.4` 上编写，已按 `0.4.0-alpha.1` 适配。
 - 在 **插件 → 添加插件** 里填本地目录的绝对路径；或由 DSH 的插件管理器按本地目录安装。安装后客户端模块会经 HMR 进入已打开的页面。
 - 没有设置页，也没有配置项。在 **插件** 页面禁用或卸载即可移除；禁用后不会显示，已算出的数字也不影响会话内容。
 - 历史轮次：投影在完整会话日志上折叠，刷新页面、分页或往前后翻历史都应得到相同读数。
@@ -48,8 +50,8 @@
 
 | 文件 | 作用 |
 | --- | --- |
-| `index.js` | Host 半边：注册 `turnSpeed` 会话投影（每轮累加器 + 给客户端的只读视图）。状态版本 2 起还记录 `startTime` / `endTime` / `wallMs` / `wallTps`（整轮墙钟，仅供明细参照）；版本 3 起首字延迟改为按步累加求平均（`ttftSumMs` / `ttftCount` / `ttftFirstMs`）。 |
-| `client.js` | Client 半边：`conversation.chat.turnTail` 的完成读数，以及 `conversation.composer.dock` 的实时读数（portal 到运行状态行右侧）。读取 `useProjection('turnSpeed')`、`useChat` 里的流式节点和 `useSession` 的运行状态。 |
+| `index.js` | Host 半边：注册 `turnSpeed` 会话投影（每轮累加器 + 给客户端的只读视图）。状态版本 2 起还记录 `startTime` / `endTime` / `wallMs` / `wallTps`（整轮墙钟，仅供明细参照）；版本 3 起首字延迟改为按步累加求平均（`ttftSumMs` / `ttftCount` / `ttftFirstMs`）；版本 4 起额外输出每步首字延迟 `stepTtfts`。 |
+| `client.js` | Client 半边：`conversation.chat.turnTail` 的完成读数，`conversation.composer.dock` 的实时读数（portal 到运行状态行右侧），以及每条「思考」行前的 `TTFT` 标签。读取 `useProjection('turnSpeed')`、`useChat` 里的流式节点和 `useSession` 的运行状态。 |
 | `cordis.patch.yml` | 插入插件行 `turn-speed`。 |
 | `locale/*.json` | 插件管理页显示的标题与说明。 |
 
