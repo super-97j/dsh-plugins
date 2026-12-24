@@ -24,7 +24,7 @@
     "url": "https://github.com/super-97j/dsh-plugins/issues"
   },
   "engines": {
-    "dsh": "^0.3.0-rc.4"
+    "dsh": "^0.4.0-alpha.1"
   },
   "exports": {
     ".": "./index.js",

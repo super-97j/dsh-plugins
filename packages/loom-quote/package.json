@@ -4,7 +4,7 @@
   "description": "Keep selected passages from DSH conversations in a floating quotes window, with reflections, images, favorites and in-place highlights.",
   "type": "module",
   "engines": {
-    "dsh": "^0.3.0-rc.2"
+    "dsh": "^0.4.0-alpha.1"
   },
   "exports": {
     ".": "./index.js",
