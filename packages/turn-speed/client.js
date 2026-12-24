@@ -55,6 +55,8 @@ window.__ModuleLoader__.load({
       'live.note': '整轮累计的模型速度：本轮所有步骤计入速度的输出 tokens ÷ 模型解码时间（首字 → 消息完成），不含首字等待与工具调用。每 0.5 秒刷新；正在生成的步骤按已输出字符估算，结算后以提供商上报的 tokens 为准。',
       'live.expand': '点击展开实时速度明细',
       'live.collapse': '点击收起实时速度明细',
+      'ttft.waiting': 'TTFT {value}…',
+      'ttft.waitingTitle': '首字延迟计时中：从发起请求到收到第一个 token，已等待 {value}。',
       'live.details.tokens': '本轮已计入的输出 tokens',
       'live.details.decode': '模型解码时间（本轮累计）',
       'live.details.settled': '已结算步骤',
@@ -102,6 +104,8 @@ window.__ModuleLoader__.load({
       'live.note': 'Whole-turn cumulative model speed: counted output tokens of all steps ÷ model decode time (first token → completed message), excluding first-token wait and tool calls. Refreshes every 0.5 s; the streaming step is estimated from emitted characters and replaced by the provider-reported tokens when it settles.',
       'live.expand': 'Click to show the live speed details',
       'live.collapse': 'Click to hide the live speed details',
+      'ttft.waiting': 'TTFT {value}…',
+      'ttft.waitingTitle': 'First-token latency in progress: time since the request was sent until the first token arrives ({value} elapsed).',
       'live.details.tokens': 'Counted output tokens so far',
       'live.details.decode': 'Model decode time (turn so far)',
       'live.details.settled': 'Settled steps',
@@ -132,6 +136,7 @@ window.__ModuleLoader__.load({
       '.dsh-turn-speed-live{position:absolute;left:0;top:0;display:inline-flex;align-items:center;gap:5px;margin:0;padding:0;border:none;background:transparent;color:var(--dsw-alias-label-deep-diving,var(--dsw-alias-label-secondary));font-family:inherit;font-size:calc(var(--dsh-content-font-size,14px) - 2px);line-height:calc(22px + var(--dsh-content-font-delta,0px));font-variant-numeric:tabular-nums;white-space:nowrap;transform:translateY(-50%);cursor:pointer}',
       '@media (hover: hover){.dsh-turn-speed-live:hover{background:var(--dsw-alias-interactive-bg-hover);border-radius:var(--dsw-radius-sm)}}',
       '.dsh-turn-speed-live:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
+      '.dsh-turn-speed-ttft-wait-row{display:block;margin:0 0 6px;padding:0;color:var(--dsw-alias-label-deep-diving,#4176e6);font-family:var(--dsw-font-family);font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px));font-variant-numeric:tabular-nums;white-space:nowrap}',
       '.dsh-turn-speed-live svg{width:14px;height:14px;flex:none}',
       '.dsh-turn-speed-live .dsh-turn-speed-chevron{width:12px;height:12px;opacity:.75;transition:transform 120ms ease}',
       '.dsh-turn-speed-live[aria-expanded="true"] .dsh-turn-speed-chevron{transform:rotate(180deg)}',
@@ -567,6 +572,62 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The open step from the Chat snapshot's Turn location (turn.steps carries
+     * the step/start events). Used when the Host projection does not carry
+     * `openStep` yet — e.g. a hot-reloaded client against an older Host.
+     */
+    function openStepFromSnapshot(snapshot) {
+      if (snapshot === null || typeof snapshot !== 'object') return null
+      let best = null
+      visitChatNodes(snapshot, node => {
+        if (node === null || typeof node !== 'object') return
+        const location = node.location
+        if (location === null || location === undefined) return
+        if (location.kind !== 'turn' && location.kind !== 'step') return
+        const turn = location.turn
+        if (turn === null || turn === undefined || typeof turn !== 'object') return
+        if (typeof turn.turn !== 'number' || !Number.isFinite(turn.turn) || turn.status !== 'open') return
+        const steps = Array.isArray(turn.steps) ? turn.steps : []
+        const step = steps.length > 0 ? steps[steps.length - 1] : null
+        if (step === null || typeof step !== 'object' || step.status !== 'open') return
+        if (typeof step.step !== 'number' || !Number.isFinite(step.step)) return
+        const start = step.start
+        if (start === null || typeof start !== 'object') return
+        const startTime = start.time
+        if (typeof startTime !== 'number' || !Number.isFinite(startTime) || startTime <= 0) return
+        if (best === null || turn.turn > best.turn || (turn.turn === best.turn && step.step > best.step)) {
+          best = { turn: turn.turn, step: step.step, startTime }
+        }
+      })
+      return best
+    }
+
+    /**
+     * TTFT stopwatch for the request in flight: from the step/start the Host
+     * records (request sent) to now, while the Chat snapshot still has no
+     * token for that step. Once the first token arrives `readStreamingStep`
+     * resolves the step and the ordinary live speed chip takes over.
+     */
+    function readWaitingTtft(snapshot, view, now) {
+      let open = view !== null && view !== undefined && typeof view === 'object' ? view.openStep : undefined
+      if (open === null || open === undefined || typeof open !== 'object') open = openStepFromSnapshot(snapshot)
+      if (open === null || open === undefined || typeof open !== 'object') return null
+      if (typeof open.turn !== 'number' || !Number.isFinite(open.turn)
+        || typeof open.step !== 'number' || !Number.isFinite(open.step)
+        || typeof open.startTime !== 'number' || !Number.isFinite(open.startTime)
+        || open.startTime <= 0) return null
+      const streaming = readStreamingStep(snapshot)
+      if (streaming !== null && streaming.turn === open.turn && streaming.step === open.step) return null
+      const current = typeof now === 'number' && Number.isFinite(now) ? now : open.startTime
+      return {
+        turn: open.turn,
+        step: open.step,
+        startTime: open.startTime,
+        elapsedMs: Math.max(0, current - open.startTime),
+      }
+    }
+
+    /**
      * First-token latency of the model request behind one assistant-step row.
      * Settled steps use the Host's per-step map. A running step has no settled
      * entry yet, so its first visible output time minus its step/start time
@@ -820,6 +881,68 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The TTFT stopwatch shown while a request is in flight. Unlike the
+     * absolutely-positioned speed chip, this row is inserted into the chat
+     * flow just before the running indicator — the place where the reasoning
+     * row will appear — so it takes its own line and never covers the
+     * content above it.
+     */
+    function syncWaitingTtft(doc, snapshot, view, t, now) {
+      if (doc === null || doc === undefined || typeof doc.querySelectorAll !== 'function') return null
+      const waiting = readWaitingTtft(snapshot, view, now)
+      const hosts = doc.querySelectorAll('[data-chat-running]')
+      let host = null
+      if (hosts !== null && hosts !== undefined) {
+        for (const candidate of hosts) {
+          if (candidate === null || candidate === undefined) continue
+          if (typeof candidate.hasAttribute === 'function' && candidate.hasAttribute('data-holding')) continue
+          host = candidate
+          break
+        }
+      }
+      const existing = doc.querySelectorAll('[data-turn-speed-ttft-wait-row]')
+      const content = waiting !== null && host !== null && typeof host.querySelector === 'function'
+        ? host.querySelector('[class*="runningContent"]')
+        : null
+      const anchorNode = content !== null && content !== undefined && content.parentNode === host ? content : null
+      if (waiting === null || host === null || (anchorNode === null && typeof host.insertBefore !== 'function')) {
+        if (existing !== null && existing !== undefined) {
+          for (const row of existing) {
+            if (row !== null && row !== undefined && typeof row.remove === 'function') row.remove()
+          }
+        }
+        return null
+      }
+      let row = null
+      if (existing !== null && existing !== undefined) {
+        for (const candidate of existing) {
+          if (candidate === null || candidate === undefined) continue
+          if (candidate.parentNode === host) row = candidate
+          else if (typeof candidate.remove === 'function') candidate.remove()
+        }
+      }
+      if (row === null) {
+        if (typeof doc.createElement !== 'function') return null
+        row = doc.createElement('div')
+        row.className = 'dsh-turn-speed-ttft-wait-row'
+        if (typeof row.setAttribute === 'function') row.setAttribute('data-turn-speed-ttft-wait-row', '')
+        if (anchorNode !== null) host.insertBefore(row, anchorNode)
+        else if (typeof host.appendChild === 'function') host.appendChild(row)
+        else return null
+      } else if (anchorNode !== null && row.nextSibling !== anchorNode) {
+        host.insertBefore(row, anchorNode)
+      }
+      const value = formatTtft(waiting.elapsedMs)
+      const text = t('ttft.waiting', { value })
+      if (row.textContent !== text) row.textContent = text
+      const title = t('ttft.waitingTitle', { value })
+      if (row.title !== title) row.title = title
+      if (typeof row.getAttribute === 'function' && row.getAttribute('aria-label') !== title
+        && typeof row.setAttribute === 'function') row.setAttribute('aria-label', title)
+      return row
+    }
+
+    /**
      * Ambient entry that labels every reasoning row with its step's TTFT and
      * thinking duration, and each visible response with its output duration.
      * It renders null in the composer dock; effects keep the DOM attributes in
@@ -856,6 +979,17 @@ window.__ModuleLoader__.load({
           now,
         }
       }
+      const waitingNow = readWaitingTtft(snapshot, view, now)
+      const waitingKey = waitingNow === null
+        ? ''
+        : String(waitingNow.turn) + ':' + String(waitingNow.step) + ':' + String(waitingNow.startTime)
+      // Start the stopwatch at 0.00s the moment the request starts, instead
+      // of waiting up to half a second for the next clock tick.
+      React.useEffect(() => {
+        if (waitingKey === '') return undefined
+        setNow(Date.now())
+        return undefined
+      }, [waitingKey])
 
       React.useEffect(() => {
         if (!running) return undefined
@@ -868,6 +1002,7 @@ window.__ModuleLoader__.load({
         const doc = typeof document === 'undefined' ? null : document
         syncReasoningTtft(doc, snapshot, view, t, observedMap, observedPhasesMap, now)
         syncOutputTiming(doc, snapshot, view, t, observedMap, observedPhasesMap, now)
+        syncWaitingTtft(doc, snapshot, view, t, now)
       }, [snapshot, view, t, now])
 
       React.useEffect(() => {
@@ -890,6 +1025,7 @@ window.__ModuleLoader__.load({
               current.observed, current.observedPhases, current.now)
             syncOutputTiming(document, current.snapshot, current.view, current.t,
               current.observed, current.observedPhases, current.now)
+            syncWaitingTtft(document, current.snapshot, current.view, current.t, current.now)
           }
         }
         const observer = new MutationObserver(() => {
@@ -921,6 +1057,12 @@ window.__ModuleLoader__.load({
           const outputs = document.querySelectorAll('[data-turn-speed-output]')
           if (outputs !== null && outputs !== undefined) {
             for (const root of outputs) clearOutputTiming(root)
+          }
+          const waitingRows = document.querySelectorAll('[data-turn-speed-ttft-wait-row]')
+          if (waitingRows !== null && waitingRows !== undefined) {
+            for (const row of waitingRows) {
+              if (row !== null && row !== undefined && typeof row.remove === 'function') row.remove()
+            }
           }
         }
       }, [])
@@ -1268,10 +1410,13 @@ window.__ModuleLoader__.load({
       formatSeconds,
       formatTtft,
       readLiveReading,
+      readWaitingTtft,
+      openStepFromSnapshot,
       ttftOfAssistantNode,
       timingsOfAssistantNode,
       syncReasoningTtft,
       syncOutputTiming,
+      syncWaitingTtft,
       measureRunningAnchor,
       sameAnchor,
     }

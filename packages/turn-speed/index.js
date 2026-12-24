@@ -387,14 +387,31 @@ function readingOf(accumulator) {
   }
 }
 
-/** Build the client-facing view: one reading per turn number. */
+/** Validate the step currently in flight (request sent, no token yet or streaming). */
+function readOpenStep(value) {
+  const open = record(value)
+  if (open === null) return null
+  const turn = measure(open.turn)
+  const step = measure(open.step)
+  const startTime = measure(open.startTime)
+  if (turn === null || step === null || startTime === null) return null
+  return { turn, step, startTime, firstTokenTime: measure(open.firstTokenTime) }
+}
+
+/** Build the client-facing view: one reading per turn number, plus the step in flight. */
 export function projectView(state) {
   const turns = {}
   for (const key of Object.keys(state.turns)) {
     const accumulator = state.turns[key]
     turns[key] = readingOf(accumulator)
   }
-  return { turns }
+  const open = state.openStep
+  return {
+    turns,
+    openStep: open === null
+      ? null
+      : { turn: open.turn, step: open.step, startTime: open.startTime, firstTokenTime: open.firstTokenTime },
+  }
 }
 
 /** Validate the outgoing view. */
@@ -426,7 +443,7 @@ function readView(value) {
       wallTps: measure(item.wallTps),
     }
   }
-  return { turns }
+  return { turns, openStep: readOpenStep(view.openStep) }
 }
 
 /** View memo: the same state object yields the same reference for stable comparisons. */

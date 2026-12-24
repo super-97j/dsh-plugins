@@ -249,6 +249,19 @@ test('an open turn exposes its start time before any step settles', () => {
   assert.equal(view.turns['3'].endTime, null)
   assert.equal(view.turns['3'].wallTps, null)
   assert.equal(view.turns['3'].steps, 0)
+  // The step in flight is exposed too, so the client can start timing its
+  // TTFT from the request start before the first token arrives.
+  assert.deepEqual(view.openStep, { turn: 3, step: 1, startTime: 9100, firstTokenTime: null })
+})
+
+test('the open step clears from the view once its assistant message settles', () => {
+  const { view } = run([
+    ev('turn/start', { turn: 3 }, 9000),
+    stepStart(3, 1, 9100),
+    message(3, 1, 12000, 'm1', 100),
+  ])
+  assert.equal(view.openStep, null)
+  assert.equal(view.turns['3'].steps, 1)
 })
 
 test('the persisted state and outgoing view round-trip through their schema seats', () => {

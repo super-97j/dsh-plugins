@@ -376,6 +376,131 @@ test('no open turn or no tokens yet yields no live reading', () => {
   assert.equal(plugin.readLiveReading(snapshotFromNodes([{ kind: 'user', data: {} }]), emptyView, 12000), null)
 })
 
+const waitingView = {
+  turns: openView.turns,
+  openStep: { turn: 2, step: 4, startTime: 12000, firstTokenTime: null },
+}
+
+test('the waiting TTFT is timed from the request start until the first token arrives', () => {
+  const noTokens = snapshotFromNodes([{ kind: 'user', data: {} }])
+  assert.deepEqual(plugin.readWaitingTtft(noTokens, waitingView, 13500), {
+    turn: 2, step: 4, startTime: 12000, elapsedMs: 1500,
+  })
+  // As soon as the step streams its first token, the stopwatch hands over to
+  // the ordinary live speed chip.
+  const streaming = snapshotFromNodes([
+    runningAssistant({ turn: 2, step: 4, time: 13500, blocks: [{ kind: 'reasoning', text: '嗯' }] }),
+  ])
+  assert.equal(plugin.readWaitingTtft(streaming, waitingView, 13600), null)
+  // A view without the in-flight step, or no view at all, has nothing to count.
+  assert.equal(plugin.readWaitingTtft(noTokens, openView, 13500), null)
+  assert.equal(plugin.readWaitingTtft(noTokens, null, 13500), null)
+})
+
+test('the waiting TTFT can come from the snapshot turn location without the Host openStep', () => {
+  const turnNode = {
+    kind: 'turn-process',
+    data: {},
+    location: {
+      kind: 'turn',
+      turn: {
+        turn: 2,
+        status: 'open',
+        start: { time: 12000 },
+        steps: [{ turn: 2, step: 4, start: { type: 'step/start', time: 12000 }, status: 'open' }],
+      },
+    },
+  }
+  const snapshot = snapshotFromNodes([turnNode])
+  assert.deepEqual(plugin.readWaitingTtft(snapshot, openView, 13500), {
+    turn: 2, step: 4, startTime: 12000, elapsedMs: 1500,
+  })
+  // Once that step streams its first token the stopwatch stops.
+  const withToken = snapshotFromNodes([
+    turnNode,
+    runningAssistant({ turn: 2, step: 4, time: 13500, blocks: [{ kind: 'reasoning', text: '嗯' }] }),
+  ])
+  assert.equal(plugin.readWaitingTtft(withToken, openView, 13500), null)
+})
+
+function makeWaitDom() {
+  const rows = []
+  const content = {}
+  const host = {
+    children: [content],
+    hasAttribute() { return false },
+    querySelector(selector) {
+      return selector === '[class*="runningContent"]' ? content : null
+    },
+    insertBefore(el, ref) {
+      const at = this.children.indexOf(ref)
+      this.children.splice(at < 0 ? this.children.length : at, 0, el)
+      el.parentNode = this
+      el.nextSibling = ref
+      if (!rows.includes(el)) rows.push(el)
+      return el
+    },
+  }
+  content.parentNode = host
+  content.nextSibling = null
+  const doc = {
+    querySelectorAll(selector) {
+      if (selector === '[data-chat-running]') return [host]
+      if (selector === '[data-turn-speed-ttft-wait-row]') return rows.filter(row => row.parentNode === host)
+      return []
+    },
+    createElement() {
+      return {
+        className: '', textContent: '', title: '', attrs: {}, parentNode: null, nextSibling: null,
+        setAttribute(key, value) { this.attrs[key] = value },
+        getAttribute(key) { return this.attrs[key] ?? null },
+        remove() {
+          if (this.parentNode !== null && this.parentNode !== undefined) {
+            const at = this.parentNode.children.indexOf(this)
+            if (at >= 0) this.parentNode.children.splice(at, 1)
+          }
+          const at = rows.indexOf(this)
+          if (at >= 0) rows.splice(at, 1)
+          this.parentNode = null
+          this.nextSibling = null
+        },
+      }
+    },
+  }
+  return { doc, rows, host, content }
+}
+
+test('the waiting TTFT takes its own row just before the running line', () => {
+  const { doc, rows, host, content } = makeWaitDom()
+  const noTokens = snapshotFromNodes([{ kind: 'user', data: {} }])
+  const dict = translate(localeDicts.zh)
+  plugin.syncWaitingTtft(doc, noTokens, waitingView, dict, 13500)
+  assert.equal(rows.length, 1)
+  assert.equal(host.children[0], rows[0])
+  assert.equal(host.children[1], content)
+  assert.equal(rows[0].className, 'dsh-turn-speed-ttft-wait-row')
+  assert.equal(rows[0].attrs['data-turn-speed-ttft-wait-row'], '')
+  assert.equal(rows[0].textContent, 'TTFT 1.50s…')
+  assert.match(rows[0].title, /从发起请求到收到第一个 token/)
+  // Ticks in place (the same row object) without re-inserting.
+  plugin.syncWaitingTtft(doc, noTokens, waitingView, dict, 14500)
+  assert.equal(rows.length, 1)
+  assert.equal(host.children[0], rows[0])
+  assert.equal(rows[0].textContent, 'TTFT 2.50s…')
+  // The first token arrives: the placeholder leaves the flow.
+  const streaming = snapshotFromNodes([
+    runningAssistant({ turn: 2, step: 4, time: 13500, blocks: [{ kind: 'reasoning', text: '嗯' }] }),
+  ])
+  plugin.syncWaitingTtft(doc, streaming, waitingView, dict, 15500)
+  assert.equal(rows.length, 0)
+  assert.equal(host.children.length, 1)
+  // No running host means nothing to anchor the row to.
+  const gone = makeWaitDom()
+  gone.doc.querySelectorAll = selector => selector === '[data-turn-speed-ttft-wait-row]' ? gone.rows : []
+  plugin.syncWaitingTtft(gone.doc, noTokens, waitingView, dict, 13500)
+  assert.equal(gone.rows.length, 0)
+})
+
 function liveProps(snapshot, view, { running = true, anchor } = {}) {
   if (anchor !== undefined) hookStores.live.states[1] = anchor
   return {
