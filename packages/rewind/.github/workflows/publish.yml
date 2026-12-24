@@ -1,0 +1,262 @@
+name: Publish to npm
+
+# npm Trusted Publishing via GitHub OIDC: no NODE_AUTH_TOKEN anywhere.
+# `permissions: id-token: write` is the lever — the npm registry verifies the
+# GitHub OIDC token against the trusted publisher configured on the package's
+# npm settings page and authorizes the publish.
+#
+# One-time npm-side setup (cannot be done from this repo):
+#   https://www.npmjs.com/package/dsh-rewind-plugin → settings → Trusted
+#   Publisher → Add:
+#     - Provider: GitHub Actions
+#     - Organization or user: SiriLee
+#     - Repository: dsh-rewind           (the GitHub repo, not the npm name)
+#     - Workflow filename: publish.yml   (file name only)
+#     - Environment: leave empty         (this workflow has no `environment`
+#       block, so the OIDC subject carries the ref; the verified combination)
+#     - Allowed actions: npm publish     (required since 2026-05-20)
+# From then on, push a `v<version>` tag (or run this workflow manually) and
+# the publish below runs with OIDC credentials only.
+#
+# Requires npm >= 11.5.1: Node 24 ships it natively (Node 22's npm 10.x
+# cannot self-upgrade reliably), so this job pins Node 24.
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: write # auto-create the GitHub Release
+  id-token: write # OIDC trusted publishing
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare native matrix
+    runs-on: ubuntu-latest
+    outputs:
+      linux: ${{ steps.matrix.outputs.linux }}
+      native: ${{ steps.matrix.outputs.native }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+
+      - id: matrix
+        run: node scripts/platforms-matrix.mjs >> "$GITHUB_OUTPUT"
+
+  build-linux:
+    name: Native addon (${{ matrix.target }})
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.linux) }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+
+      - run: npm ci --no-audit --no-fund
+
+      - name: Build addon for the glibc 2.28 baseline
+        env:
+          TARGET: ${{ matrix.target }}
+          IMAGE: ${{ matrix.container }}
+          ARTIFACT: ${{ matrix.artifact }}
+        run: |
+          set -euo pipefail
+          mkdir -p "native/prebuilds/${TARGET}"
+          HOST_UID=$(id -u)
+          HOST_GID=$(id -g)
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/work" \
+            -w /work \
+            -e TARGET="$TARGET" \
+            -e ARTIFACT="$ARTIFACT" \
+            -e HOST_UID="$HOST_UID" \
+            -e HOST_GID="$HOST_GID" \
+            -e CARGO_HOME=/tmp/cargo \
+            -e RUSTUP_HOME=/tmp/rustup \
+            -e CARGO_TARGET_DIR=/tmp/target \
+            "$IMAGE" \
+            bash -lc '
+              set -euo pipefail
+              command -v curl >/dev/null 2>&1 || dnf install -y curl
+              curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable >/dev/null
+              . /tmp/cargo/env
+              cargo build --release --locked --manifest-path native/store/Cargo.toml
+              mkdir -p "native/prebuilds/$TARGET"
+              cp "/tmp/target/release/$ARTIFACT" "native/prebuilds/$TARGET/store.node"
+              chown -R "$HOST_UID:$HOST_GID" native/prebuilds
+            '
+
+      - run: npm run build
+      - run: npx vitest run tests/checkpoint-store.test.ts tests/checkpoint-restore.test.ts tests/store-fixture.test.ts
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: native/prebuilds/${{ matrix.target }}/store.node
+          if-no-files-found: error
+
+  build-native:
+    name: Native addon (${{ matrix.target }})
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      TARGET: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.native) }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build:native
+      - run: npm run build
+      - run: npx vitest run tests/checkpoint-store.test.ts tests/checkpoint-restore.test.ts tests/store-fixture.test.ts
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: native/prebuilds/${{ matrix.target }}/store.node
+          if-no-files-found: error
+
+  publish:
+    needs: [build-linux, build-native]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Verify npm >= 11.5.1
+        run: |
+          set -euo pipefail
+          ver=$(npm --version)
+          echo "npm: $ver"
+          if [ "$(printf '%s\n' '11.5.1' "$ver" | sort -V | head -1)" != '11.5.1' ]; then
+            echo "::error::npm $ver < 11.5.1 — OIDC publish needs >= 11.5.1"
+            exit 1
+          fi
+
+      - run: npm ci --no-audit --no-fund
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: native/prebuilds
+
+      - run: npm run verify:prebuilds
+
+      - name: Verify tag matches package.json version
+        if: github.ref_type == 'tag'
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          PKG=$(node -p "require('./package.json').version")
+          if [ "$TAG" != "$PKG" ]; then
+            echo "::error::Tag '${GITHUB_REF_NAME}' (=$TAG) does not match package.json version '$PKG'"
+            exit 1
+          fi
+          echo "Tag and package.json version both = $PKG"
+
+      - run: npm run check:prebuilt
+
+      # Idempotency guard: makes workflow_dispatch re-runs (and tag pushes of
+      # an already-published version) safe.
+      - name: Skip publish if version already on npm
+        id: check
+        run: |
+          NAME=$(node -p "require('./package.json').name")
+          VERSION=$(node -p "require('./package.json').version")
+          if npm view "${NAME}@${VERSION}" version >/dev/null 2>&1; then
+            echo "already_published=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::${NAME}@${VERSION} already on npm — skipping publish step."
+          else
+            echo "already_published=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Version-driven dist-tag routing (trunk-based; one release = one DSH
+      # line): the published version determines the npm dist-tag, independent
+      # of branch. A stable version goes to `latest`; a pre-release goes to the
+      # dist-tag named by its pre-release identifier (0.9.0-alpha.1 -> alpha,
+      # 0.9.0-rc.1 -> rc). A pre-release never occupies `latest`.
+      - name: Determine npm dist-tag from version
+        id: dist
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-'; then
+            PRERELEASE=$(echo "$VERSION" | sed -E 's/^[0-9]+\.[0-9]+\.[0-9]+-([A-Za-z]+).*/\1/')
+            TAG="${PRERELEASE:-next}"
+          else
+            TAG="latest"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "::notice::publishing $VERSION to npm dist-tag '$TAG'"
+
+      # The release body is the reviewed block this tag owns in CHANGELOG.md, not
+      # GitHub's generated text (see docs/release/notes-template.md). Extracting
+      # here fails the run BEFORE anything reaches npm when the block is missing,
+      # empty, disagrees with `dsh.engines`, or still points its compare link at
+      # another tag.
+      - name: Extract the release notes
+        if: github.ref_type == 'tag'
+        run: node scripts/changelog-extract.mjs "${GITHUB_REF_NAME}" --out "$RUNNER_TEMP/release-notes.md"
+
+      # OIDC handles authentication; --provenance emits Sigstore attestation
+      # (available because the job carries the GitHub OIDC token). The dist-tag
+      # is passed explicitly so a pre-release never lands on `latest`.
+      - name: Publish to npm via OIDC
+        if: steps.check.outputs.already_published == 'false'
+        run: npm publish --provenance --access public --tag "${{ steps.dist.outputs.tag }}"
+
+      - name: Create GitHub Release (if missing)
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ steps.dist.outputs.tag != 'latest' }}
+        run: |
+          if gh release view "${GITHUB_REF_NAME}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "Release ${GITHUB_REF_NAME} already exists — leaving it alone."
+          else
+            if [ "$PRERELEASE" = "true" ]; then
+              gh release create "${GITHUB_REF_NAME}" \
+                --repo "${{ github.repository }}" \
+                --title "${GITHUB_REF_NAME}" \
+                --notes-file "$RUNNER_TEMP/release-notes.md" \
+                --prerelease
+            else
+              gh release create "${GITHUB_REF_NAME}" \
+                --repo "${{ github.repository }}" \
+                --title "${GITHUB_REF_NAME}" \
+                --notes-file "$RUNNER_TEMP/release-notes.md" \
+                --latest
+            fi
+          fi
