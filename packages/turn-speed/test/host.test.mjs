@@ -6,6 +6,7 @@ import {
   foldEvent,
   projectView,
   streamFirstTokenTime,
+  streamPhaseTimings,
   turnSpeedProjection,
 } from '../index.js'
 
@@ -58,6 +59,65 @@ test('streamFirstTokenTime: packed runs add dt gaps and skip empty fragments', (
     args: ['{'],
   }]
   assert.equal(streamFirstTokenTime(tool), 900)
+})
+
+test('streamPhaseTimings: reasoning and output spans are measured from token timestamps', () => {
+  const stream = [
+    { type: 'chunk', time: 900, chunk: { type: 'block-start', index: 0, blockType: 'reasoning' } },
+    { type: 'chunk', time: 1000, chunk: { type: 'reasoning-delta', index: 0, text: '想' } },
+    { type: 'reasoning-chunks', time0: 1100, index: 0, dt: [100], texts: ['一', '想'] },
+    { type: 'chunk', time: 1300, chunk: { type: 'block-start', index: 1, blockType: 'text' } },
+    { type: 'text-chunks', time0: 1400, index: 1, dt: [50], texts: ['答', '案'] },
+    { type: 'chunk', time: 1600, chunk: { type: 'tool-call-delta', index: 2, id: 'c1', name: 'search', argumentsDelta: '' } },
+    { type: 'chunk', time: 1700, chunk: { type: 'block-end', index: 2, block: { type: 'tool-call', callId: 'c1', name: 'search', argsRaw: '{}' } } },
+  ]
+  assert.deepEqual(streamPhaseTimings(stream, 1800), { thinkMs: 200, outputMs: 400 })
+  assert.deepEqual(streamPhaseTimings([
+    { type: 'reasoning-chunks', time0: 1000, index: 0, dt: [100, 50], texts: ['', 'a', 'b'] },
+  ], 1500), { thinkMs: 50, outputMs: null })
+  assert.deepEqual(streamPhaseTimings([
+    { type: 'text-chunks', time0: 1000, index: 0, dt: [500], texts: ['a', 'b'] },
+  ], 1700), { thinkMs: null, outputMs: 700 })
+})
+
+test('streamPhaseTimings: alternating phases are summed per contiguous run', () => {
+  const stream = [
+    { type: 'chunk', time: 1000, chunk: { type: 'reasoning-delta', index: 0, text: 'a' } },
+    { type: 'chunk', time: 1200, chunk: { type: 'reasoning-delta', index: 0, text: 'b' } },
+    { type: 'chunk', time: 1300, chunk: { type: 'text-delta', index: 1, text: 'x' } },
+    { type: 'chunk', time: 1400, chunk: { type: 'text-delta', index: 1, text: 'y' } },
+    { type: 'chunk', time: 1500, chunk: { type: 'reasoning-delta', index: 2, text: 'c' } },
+    { type: 'chunk', time: 1600, chunk: { type: 'reasoning-delta', index: 2, text: 'd' } },
+    { type: 'chunk', time: 1700, chunk: { type: 'text-delta', index: 3, text: 'z' } },
+  ]
+  assert.deepEqual(streamPhaseTimings(stream, 1800), { thinkMs: 300, outputMs: 200 })
+})
+
+test('a settled step records its thinking and output durations per step', () => {
+  const stream = [
+    { type: 'chunk', time: 1200, chunk: { type: 'reasoning-delta', index: 0, text: '想' } },
+    { type: 'chunk', time: 1800, chunk: { type: 'reasoning-delta', index: 0, text: '一' } },
+    { type: 'chunk', time: 2000, chunk: { type: 'text-delta', index: 1, text: '答' } },
+    { type: 'chunk', time: 2200, chunk: { type: 'text-delta', index: 1, text: '案' } },
+  ]
+  const { state, view } = run([
+    stepStart(1, 1, 1000),
+    ev('assistant/message', {
+      turn: 1,
+      step: 1,
+      message: { id: 'm1', role: 'assistant', content: [] },
+      stream,
+      usage: { inputTokens: 1, outputTokens: 50 },
+    }, 2500),
+  ])
+  assert.equal(view.turns['1'].stepTtfts['1'], 200)
+  assert.equal(view.turns['1'].stepThinkMs['1'], 600)
+  assert.equal(view.turns['1'].stepOutputMs['1'], 500)
+  // Per-step phase maps survive persisted-state and wire validation.
+  const stateRoundTrip = turnSpeedProjection.stateSchema.parse(JSON.parse(JSON.stringify(state)))
+  assert.deepEqual(stateRoundTrip, state)
+  const viewRoundTrip = turnSpeedProjection.wire.viewSchema.parse(JSON.parse(JSON.stringify(view)))
+  assert.deepEqual(viewRoundTrip, view)
 })
 
 test('a single-step turn uses first token -> message as its decode window', () => {
@@ -212,7 +272,12 @@ test('the persisted state and outgoing view round-trip through their schema seat
   // A persisted accumulator from before per-step TTFT existed still parses.
   const legacyState = JSON.parse(JSON.stringify(state))
   delete legacyState.turns['1'].stepTtfts
-  assert.deepEqual(turnSpeedProjection.stateSchema.parse(legacyState).turns['1'].stepTtfts, {})
+  delete legacyState.turns['1'].stepThinkMs
+  delete legacyState.turns['1'].stepOutputMs
+  const parsedLegacy = turnSpeedProjection.stateSchema.parse(legacyState).turns['1']
+  assert.deepEqual(parsedLegacy.stepTtfts, {})
+  assert.deepEqual(parsedLegacy.stepThinkMs, {})
+  assert.deepEqual(parsedLegacy.stepOutputMs, {})
 })
 
 test('apply registers the projection on the sessionProjections service', () => {
@@ -223,7 +288,7 @@ test('apply registers the projection on the sessionProjections service', () => {
     },
   })
   assert.equal(registered.key, 'turnSpeed')
-  assert.equal(registered.stateVersion, 4)
+  assert.equal(registered.stateVersion, 5)
   assert.equal(typeof registered.apply, 'function')
   assert.equal(typeof registered.wire.view, 'function')
 })

@@ -27,6 +27,11 @@ window.__ModuleLoader__.load({
       'tip.ttft': '平均首字延迟 {seconds} 秒（{steps} 步）',
       'ttft.prefix': 'TTFT {value}',
       'ttft.title': '本次模型连接的首字耗时（TTFT）：{value}。从发起请求到收到第一个 token。',
+      'think.prefix': '思考 {value}',
+      'think.title': '本次思考实际耗时：{value}。从第一个思考 token 到最后一个思考 token。',
+      'output.prefix': '输出 {value}',
+      'output.title': '本次输出实际耗时：{value}。从输出阶段的第一个 token 到消息完成。',
+      'timing.separator': ' · ',
       'tip.steps': '共 {steps} 步',
       'tip.expand': '点击展开速度明细',
       'tip.collapse': '点击收起速度明细',
@@ -69,6 +74,11 @@ window.__ModuleLoader__.load({
       'tip.ttft': 'Average first-token latency {seconds} s ({steps} steps)',
       'ttft.prefix': 'TTFT {value}',
       'ttft.title': 'First-token latency of this model connection (TTFT): {value} (request start to first token).',
+      'think.prefix': 'Thinking {value}',
+      'think.title': 'Actual thinking time: {value} (first to last reasoning token).',
+      'output.prefix': 'Output {value}',
+      'output.title': 'Actual output time: {value} (first output token of the output phase to the completed message).',
+      'timing.separator': ' · ',
       'tip.steps': '{steps} steps',
       'tip.expand': 'Click to show the speed details',
       'tip.collapse': 'Click to hide the speed details',
@@ -129,6 +139,7 @@ window.__ModuleLoader__.load({
       '.dsh-turn-speed-live-value{opacity:.92}',
       '.dsh-turn-speed-live-details{position:fixed;z-index:3;width:max-content;max-width:min(440px,calc(100vw - 24px));max-height:min(70vh,520px);overflow:auto;font-size:12px;font-weight:400;line-height:18px}',
       '[data-variant="think"] [data-disclosure-header][data-turn-speed-ttft]::before{content:attr(data-turn-speed-ttft);flex:none;margin-right:6px;color:var(--dsw-alias-label-deep-diving,#4176e6);font-family:var(--dsw-font-family);font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px));font-variant-numeric:tabular-nums;white-space:nowrap}',
+      '[data-turn-speed-output]::before{content:attr(data-turn-speed-output);display:block;margin:0 0 4px;color:var(--dsw-alias-label-deep-diving,#4176e6);font-family:var(--dsw-font-family);font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px));font-variant-numeric:tabular-nums;white-space:nowrap}',
     ].join('')
 
     /** One decimal below 100 tok/s, whole tokens from there on. */
@@ -149,7 +160,7 @@ window.__ModuleLoader__.load({
       return seconds >= 10 ? seconds.toFixed(1) : seconds.toFixed(2)
     }
 
-    /** Compact TTFT readout, e.g. 0.82s. */
+    /** Compact duration readout, e.g. 0.82s. */
     function formatTtft(ms) {
       return formatSeconds(ms) + 's'
     }
@@ -599,12 +610,102 @@ window.__ModuleLoader__.load({
       return running
     }
 
+    function validMs(value) {
+      return typeof value === 'number' && Number.isFinite(value) && value >= 0
+    }
+
     /**
-     * Write the TTFT label onto each visible reasoning row as a data attribute:
-     * CSS renders it before the leading icon and the "思考" title, without
-     * injecting or replacing React-owned child nodes.
+     * All timings for one assistant step: TTFT, actual reasoning-token span,
+     * and actual output phase span (output token -> completed message).
+     * Settled steps read the Host maps. A running step uses its snapshot's
+     * first-visible time and a per-step observation record to time the live
+     * phases; the settled Host values replace them.
      */
-    function syncReasoningTtft(doc, snapshot, view, t, observed) {
+    function timingsOfAssistantNode(node, view, observed, observedPhases, now) {
+      const ttftMs = ttftOfAssistantNode(node, view, observed)
+      const empty = { ttftMs, thinkMs: null, outputMs: null }
+      if (node === null || node === undefined || typeof node !== 'object'
+        || node.kind !== 'assistant-step') return empty
+      const data = node.data
+      if (data === null || data === undefined || typeof data !== 'object') return empty
+      const turn = data.turn
+      const step = data.step
+      if (typeof turn !== 'number' || !Number.isFinite(turn)
+        || typeof step !== 'number' || !Number.isFinite(step)) return empty
+      const reading = view !== null && view !== undefined && view.turns !== undefined
+        ? view.turns[String(turn)]
+        : undefined
+      const stepKey = String(step)
+      const storedThink = reading !== undefined && reading !== null
+        && reading.stepThinkMs !== undefined && reading.stepThinkMs !== null
+        ? reading.stepThinkMs[stepKey]
+        : undefined
+      const storedOutput = reading !== undefined && reading !== null
+        && reading.stepOutputMs !== undefined && reading.stepOutputMs !== null
+        ? reading.stepOutputMs[stepKey]
+        : undefined
+      let thinkMs = validMs(storedThink) ? storedThink : null
+      let outputMs = validMs(storedOutput) ? storedOutput : null
+      const cacheKey = String(turn) + ':' + stepKey
+      const phases = observedPhases !== null && observedPhases !== undefined
+        && typeof observedPhases.get === 'function'
+        ? observedPhases.get(cacheKey)
+        : undefined
+      if (data.status !== 'running') {
+        if (thinkMs === null && phases !== null && phases !== undefined && validMs(phases.thinkMs)) {
+          thinkMs = phases.thinkMs
+        }
+        if (outputMs === null && phases !== null && phases !== undefined && validMs(phases.outputMs)) {
+          outputMs = phases.outputMs
+        }
+        return { ttftMs, thinkMs, outputMs }
+      }
+      const blocks = Array.isArray(data.blocks) ? data.blocks : []
+      const firstVisible = blocks.find(block => block !== null && typeof block === 'object'
+        && (block.kind === 'reasoning' || block.kind === 'text')
+        && typeof block.text === 'string' && block.text.trim() !== '')
+      const hasReason = blocks.some(block => block !== null && typeof block === 'object'
+        && block.kind === 'reasoning' && typeof block.text === 'string' && block.text.trim() !== '')
+      const hasOutput = blocks.some(block => block !== null && typeof block === 'object'
+        && ((block.kind === 'text' && typeof block.text === 'string' && block.text.trim() !== '')
+          || block.kind === 'tool-call'))
+      const live = phases !== null && phases !== undefined && typeof phases === 'object' ? phases : {}
+      if (observedPhases !== null && observedPhases !== undefined && typeof observedPhases.set === 'function') {
+        observedPhases.set(cacheKey, live)
+      }
+      const current = validMs(now) ? now : 0
+      if (hasReason && !validMs(live.thinkStart)) {
+        live.thinkStart = firstVisible !== undefined && firstVisible.kind === 'reasoning'
+          && typeof data.time === 'number' && Number.isFinite(data.time)
+          ? data.time
+          : current
+      }
+      if (hasOutput && !validMs(live.outputStart)) {
+        live.outputStart = !hasReason && typeof data.time === 'number' && Number.isFinite(data.time)
+          ? data.time
+          : current
+        if (hasReason && validMs(live.thinkStart) && !validMs(live.thinkEnd)) {
+          live.thinkEnd = current
+          live.thinkMs = Math.max(0, live.thinkEnd - live.thinkStart)
+        }
+      }
+      if (hasReason && validMs(live.thinkStart)) {
+        if (validMs(live.thinkEnd)) thinkMs = Math.max(0, live.thinkEnd - live.thinkStart)
+        else if (current > live.thinkStart) thinkMs = current - live.thinkStart
+      }
+      if (hasOutput && validMs(live.outputStart) && current >= live.outputStart) {
+        outputMs = current - live.outputStart
+        live.outputMs = outputMs
+      }
+      return { ttftMs, thinkMs, outputMs }
+    }
+
+    /**
+     * Write the timing label onto each visible reasoning row as data attributes:
+     * CSS renders "TTFT … · 思考 …" before the leading icon and the "思考"
+     * title, without injecting or replacing React-owned child nodes.
+     */
+    function syncReasoningTtft(doc, snapshot, view, t, observed, observedPhases, now) {
       if (doc === null || doc === undefined || typeof doc !== 'object'
         || typeof doc.querySelectorAll !== 'function') return 0
       const roots = doc.querySelectorAll('[data-variant="think"]')
@@ -623,11 +724,23 @@ window.__ModuleLoader__.load({
           && typeof nodes.get === 'function'
           ? nodes.get(key)
           : undefined
-        const ms = ttftOfAssistantNode(node, view, observed)
+        const timings = timingsOfAssistantNode(node, view, observed, observedPhases, now)
         const header = typeof root.querySelector === 'function'
           ? root.querySelector('[data-disclosure-header]')
           : null
-        if (ms === null || header === null || header === undefined) {
+        const labelParts = []
+        const titleParts = []
+        if (validMs(timings.ttftMs)) {
+          const value = formatTtft(timings.ttftMs)
+          labelParts.push(t('ttft.prefix', { value }))
+          titleParts.push(t('ttft.title', { value }))
+        }
+        if (validMs(timings.thinkMs)) {
+          const value = formatTtft(timings.thinkMs)
+          labelParts.push(t('think.prefix', { value }))
+          titleParts.push(t('think.title', { value }))
+        }
+        if (labelParts.length === 0 || header === null || header === undefined) {
           if (typeof root.removeAttribute === 'function') root.removeAttribute('data-turn-speed-ttft')
           if (header !== null && header !== undefined && typeof header.removeAttribute === 'function') {
             header.removeAttribute('data-turn-speed-ttft')
@@ -635,52 +748,148 @@ window.__ModuleLoader__.load({
           }
           continue
         }
-        const value = formatTtft(ms)
+        const label = labelParts.join(t('timing.separator'))
         if (typeof root.setAttribute === 'function') {
-          root.setAttribute('data-turn-speed-ttft', t('ttft.prefix', { value }))
+          root.setAttribute('data-turn-speed-ttft', label)
         }
         if (typeof header.setAttribute === 'function') {
-          header.setAttribute('data-turn-speed-ttft', t('ttft.prefix', { value }))
-          header.setAttribute('title', t('ttft.title', { value }))
+          header.setAttribute('data-turn-speed-ttft', label)
+          header.setAttribute('title', titleParts.join('\n'))
         }
         shown += 1
       }
       return shown
     }
 
+    function clearOutputTiming(root) {
+      if (root === null || root === undefined || typeof root !== 'object') return
+      if (typeof root.removeAttribute === 'function') {
+        root.removeAttribute('data-turn-speed-output')
+        root.removeAttribute('title')
+      }
+    }
+
     /**
-     * Ambient entry that labels every reasoning row with the TTFT of its model
-     * request. It renders null in the composer dock; effects keep the DOM
-     * attributes in sync with the Chat snapshot, the Host projection, and any
-     * reasoning rows that appear later (opening a folded process, pagination).
+     * Write the actual output-phase duration onto the first response Markdown
+     * block of each assistant step. CSS renders it as a blue line before the
+     * response text. Reasoning-body Markdown lives inside `[data-variant=think]`
+     * and is deliberately skipped.
+     */
+    function syncOutputTiming(doc, snapshot, view, t, observed, observedPhases, now) {
+      if (doc === null || doc === undefined || typeof doc !== 'object'
+        || typeof doc.querySelectorAll !== 'function') return 0
+      const seats = doc.querySelectorAll('[data-chat-node-key][data-chat-flow-kind="assistant-step"]')
+      if (seats === null || seats === undefined) return 0
+      const nodes = snapshot !== null && snapshot !== undefined && typeof snapshot === 'object'
+        ? snapshot.nodes
+        : undefined
+      let shown = 0
+      for (const seat of seats) {
+        if (seat === null || seat === undefined || typeof seat !== 'object'
+          || typeof seat.getAttribute !== 'function' || typeof seat.querySelectorAll !== 'function') continue
+        const key = seat.getAttribute('data-chat-node-key')
+        const node = key !== null && key !== undefined && nodes !== null && nodes !== undefined
+          && typeof nodes.get === 'function'
+          ? nodes.get(key)
+          : undefined
+        const timings = timingsOfAssistantNode(node, view, observed, observedPhases, now)
+        const roots = seat.querySelectorAll('[class*="markdown"]')
+        if (roots === null || roots === undefined) continue
+        let chosen = null
+        for (const root of roots) {
+          if (root === null || root === undefined || typeof root.closest !== 'function') continue
+          if (root.closest('[data-chat-node-key]') !== seat) continue
+          if (root.closest('[data-variant="think"]') !== null) continue
+          const parent = root.parentElement
+          if (parent !== null && parent !== undefined && typeof parent.closest === 'function'
+            && parent.closest('[class*="markdown"]') !== null) continue
+          if (chosen === null) chosen = root
+          else clearOutputTiming(root)
+        }
+        if (chosen === null) continue
+        if (!validMs(timings.outputMs) || typeof chosen.setAttribute !== 'function') {
+          clearOutputTiming(chosen)
+          continue
+        }
+        const value = formatTtft(timings.outputMs)
+        chosen.setAttribute('data-turn-speed-output', t('output.prefix', { value }))
+        chosen.setAttribute('title', t('output.title', { value }))
+        shown += 1
+      }
+      return shown
+    }
+
+    /**
+     * Ambient entry that labels every reasoning row with its step's TTFT and
+     * thinking duration, and each visible response with its output duration.
+     * It renders null in the composer dock; effects keep the DOM attributes in
+     * sync with the Chat snapshot, Host projection, live clock, and any rows
+     * that appear later (opening a folded process, pagination).
      */
     function ReasoningTtft(props) {
       const t = typeof props.t === 'function' ? props.t : key => key
       const useProjection = typeof props.useProjection === 'function' ? props.useProjection : null
       const view = useProjection === null ? null : useProjection('turnSpeed', selectView)
       const snapshot = typeof props.useChat === 'function' ? props.useChat(value => value) : null
+      const running = typeof props.useSession === 'function'
+        ? props.useSession(session => session.running)
+        : false
       const observed = React.useRef === undefined ? null : React.useRef(new Map())
+      const observedPhases = React.useRef === undefined ? null : React.useRef(new Map())
       const observedSession = React.useRef === undefined ? null : React.useRef(null)
       if (observed !== null && observedSession !== null && observedSession.current !== (props.sessionId ?? null)) {
         observed.current.clear()
+        if (observedPhases !== null) observedPhases.current.clear()
         observedSession.current = props.sessionId ?? null
       }
       const observedMap = observed === null ? null : observed.current
+      const observedPhasesMap = observedPhases === null ? null : observedPhases.current
+      const [now, setNow] = React.useState(() => Date.now())
       const latest = React.useRef === undefined ? null : React.useRef(null)
-      if (latest !== null) latest.current = { snapshot, view, t, observed: observedMap }
+      if (latest !== null) {
+        latest.current = {
+          snapshot,
+          view,
+          t,
+          observed: observedMap,
+          observedPhases: observedPhasesMap,
+          now,
+        }
+      }
 
       React.useEffect(() => {
-        syncReasoningTtft(typeof document === 'undefined' ? null : document, snapshot, view, t, observedMap)
-      }, [snapshot, view, t])
+        if (!running) return undefined
+        setNow(Date.now())
+        const timer = window.setInterval(() => setNow(Date.now()), LIVE_REFRESH_MS)
+        return () => window.clearInterval(timer)
+      }, [running])
+
+      React.useEffect(() => {
+        const doc = typeof document === 'undefined' ? null : document
+        syncReasoningTtft(doc, snapshot, view, t, observedMap, observedPhasesMap, now)
+        syncOutputTiming(doc, snapshot, view, t, observedMap, observedPhasesMap, now)
+      }, [snapshot, view, t, now])
 
       React.useEffect(() => {
         if (typeof document === 'undefined' || typeof MutationObserver !== 'function') return undefined
         let scheduled = false
         const run = () => {
           scheduled = false
-          const current = latest === null ? { snapshot, view, t, observed: observedMap } : latest.current
+          const current = latest === null
+            ? {
+              snapshot,
+              view,
+              t,
+              observed: observedMap,
+              observedPhases: observedPhasesMap,
+              now,
+            }
+            : latest.current
           if (current !== null && current !== undefined) {
-            syncReasoningTtft(document, current.snapshot, current.view, current.t, current.observed)
+            syncReasoningTtft(document, current.snapshot, current.view, current.t,
+              current.observed, current.observedPhases, current.now)
+            syncOutputTiming(document, current.snapshot, current.view, current.t,
+              current.observed, current.observedPhases, current.now)
           }
         }
         const observer = new MutationObserver(() => {
@@ -708,6 +917,10 @@ window.__ModuleLoader__.load({
                 header.removeAttribute('title')
               }
             }
+          }
+          const outputs = document.querySelectorAll('[data-turn-speed-output]')
+          if (outputs !== null && outputs !== undefined) {
+            for (const root of outputs) clearOutputTiming(root)
           }
         }
       }, [])
@@ -1047,7 +1260,7 @@ window.__ModuleLoader__.load({
           id: 'turn-speed-ttft',
           order: 3,
           locale: NS,
-        }, ReasoningTtft)), 'turn-speed: reasoning TTFT')
+        }, ReasoningTtft)), 'turn-speed: reasoning timings')
       },
       /** Pure helpers exposed for tests; the renderer only uses inject/apply. */
       formatSpeed,
@@ -1056,7 +1269,9 @@ window.__ModuleLoader__.load({
       formatTtft,
       readLiveReading,
       ttftOfAssistantNode,
+      timingsOfAssistantNode,
       syncReasoningTtft,
+      syncOutputTiming,
       measureRunningAnchor,
       sameAnchor,
     }

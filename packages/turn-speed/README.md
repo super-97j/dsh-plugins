@@ -4,7 +4,8 @@
 
 - **生成过程中**：在「深度求索中，用时 24秒 …」这一行的右侧实时显示 `≈41.7 tok/s`，每 0.5 秒刷新，整轮累计；点一下实时读数（或键盘聚焦后按 Enter / 空格）也能展开 / 收起明细，看本轮已计入的输出 tokens、模型解码时间、已结算步骤、正在生成的步骤和模型步数。
 - **回复完成后**：实时读数消失，回复下方出现「本轮均速 96.4 tok/s」，点开可以看本轮输出 tokens、模型解码时间、首字延迟、步数，以及仅供参照的整轮用时。
-- **每条「思考」前**：直接显示这次模型连接的首字延迟 `TTFT 0.82s`（从该步发起请求到收到第一个 token）。每一步单独计算，生成中一出现思考就显示，完成后保留；悬停可看完整说明。
+- **每条「思考」前**：直接显示 `TTFT 0.82s · 思考 0.60s`：前者是这次模型连接的首字延迟（发起请求 → 第一个 token），后者是思考 token 流的实际跨度（第一个 → 最后一个思考 token）。每一步单独计算，生成中实时更新，完成后保留；悬停可看完整说明。
+- **每段输出前**：显示 `输出 0.50s`，从输出阶段的第一个 token 算到这条消息生成完成；生成中实时更新，完成后以会话日志里的精确时间戳为准。
 
 ## 口径：只算模型速度，不含工具
 
@@ -16,6 +17,7 @@
 - 计入速度要求该步同时有首 token 时刻和提供商上报的 `outputTokens`；不满足的步骤不进分子分母，但仍在明细里与计入值区分（「本轮上报输出 tokens」）。
 - **首字延迟**是本轮所有记录到首字的步骤的算术平均：每步 `firstTokenTime − step/start` 相加再除以步数。明细里同时列出「第一步首字延迟」作参照；没记录到首字的步骤不参与平均，若一步都没有则省略该项。
 - 每步的首字延迟同时单独保存在 `stepTtfts`（step → 毫秒），供该步的「思考」行前缀直接读取；「思考」行的实时值与完成后的读数口径一致：`firstTokenTime − step/start`。
+- 每步的思考耗时与输出耗时单独保存在 `stepThinkMs` / `stepOutputMs`（step → 毫秒）。`思考耗时` 为连续思考 token 段的首尾跨度之和；`输出耗时` 为输出阶段（text / tool-call token）从首个 token 到 `assistant/message` 完成，思考与输出交替时按连续阶段累加，最后一段输出算到消息完成。
 - 一步首 token 都没有记录到时，解码均速退回整步耗时估算并标 `≈`（此时数值是下界）。
 
 ## 实时读数是整轮的，不是单次模型调用的
@@ -50,8 +52,8 @@
 
 | 文件 | 作用 |
 | --- | --- |
-| `index.js` | Host 半边：注册 `turnSpeed` 会话投影（每轮累加器 + 给客户端的只读视图）。状态版本 2 起还记录 `startTime` / `endTime` / `wallMs` / `wallTps`（整轮墙钟，仅供明细参照）；版本 3 起首字延迟改为按步累加求平均（`ttftSumMs` / `ttftCount` / `ttftFirstMs`）；版本 4 起额外输出每步首字延迟 `stepTtfts`。 |
-| `client.js` | Client 半边：`conversation.chat.turnTail` 的完成读数，`conversation.composer.dock` 的实时读数（portal 到运行状态行右侧），以及每条「思考」行前的 `TTFT` 标签。读取 `useProjection('turnSpeed')`、`useChat` 里的流式节点和 `useSession` 的运行状态。 |
+| `index.js` | Host 半边：注册 `turnSpeed` 会话投影（每轮累加器 + 给客户端的只读视图）。状态版本 2 起还记录 `startTime` / `endTime` / `wallMs` / `wallTps`（整轮墙钟，仅供明细参照）；版本 3 起首字延迟改为按步累加求平均（`ttftSumMs` / `ttftCount` / `ttftFirstMs`）；版本 4 起额外输出每步首字延迟 `stepTtfts`；版本 5 起输出每步思考耗时 `stepThinkMs` 与输出耗时 `stepOutputMs`。 |
+| `client.js` | Client 半边：`conversation.chat.turnTail` 的完成读数，`conversation.composer.dock` 的实时读数（portal 到运行状态行右侧），每条「思考」行前的 `TTFT · 思考耗时` 标签，以及回复文本前的 `输出耗时` 标签。读取 `useProjection('turnSpeed')`、`useChat` 里的流式节点和 `useSession` 的运行状态。 |
 | `cordis.patch.yml` | 插入插件行 `turn-speed`。 |
 | `locale/*.json` | 插件管理页显示的标题与说明。 |
 

@@ -593,6 +593,51 @@ test('ttftOfAssistantNode reads the settled per-step map and the running step la
   assert.equal(plugin.ttftOfAssistantNode({ kind: 'user', data: {} }, view), null)
 })
 
+test('timingsOfAssistantNode reads settled think/output durations and live phase spans', () => {
+  const settled = {
+    kind: 'assistant-step',
+    data: { status: 'settled', turn: 2, step: 3, time: 12000, blocks: [{ kind: 'reasoning', text: '嗯' }] },
+    location: openTurnLocation(2, 10000, 8000),
+  }
+  const view = {
+    turns: {
+      2: { stepTtfts: { 3: 820 }, stepThinkMs: { 3: 600 }, stepOutputMs: { 3: 500 } },
+    },
+  }
+  assert.deepEqual(plugin.timingsOfAssistantNode(settled, view, null, null, 20000), {
+    ttftMs: 820, thinkMs: 600, outputMs: 500,
+  })
+
+  // Live: step/start 9000, first visible token 10000.
+  const phases = new Map()
+  const reasonOnly = runningAssistant({
+    time: 10000,
+    stepStartTime: 9000,
+    blocks: [{ kind: 'reasoning', text: '嗯' }],
+  })
+  let live = plugin.timingsOfAssistantNode(reasonOnly, { turns: {} }, null, phases, 11000)
+  assert.equal(live.ttftMs, 1000)
+  assert.equal(live.thinkMs, 1000)
+  assert.equal(live.outputMs, null)
+
+  const both = runningAssistant({
+    time: 10000,
+    stepStartTime: 9000,
+    blocks: [{ kind: 'reasoning', text: '嗯' }, { kind: 'text', text: '好' }],
+  })
+  live = plugin.timingsOfAssistantNode(both, { turns: {} }, null, phases, 12000)
+  assert.equal(live.thinkMs, 2000)
+  assert.equal(live.outputMs, 0)
+  live = plugin.timingsOfAssistantNode(both, { turns: {} }, null, phases, 13000)
+  assert.equal(live.thinkMs, 2000)
+  assert.equal(live.outputMs, 1000)
+
+  // Once settled, the live observation bridges an older Host projection.
+  assert.deepEqual(plugin.timingsOfAssistantNode(settled, { turns: {} }, null, phases, 14000), {
+    ttftMs: null, thinkMs: 2000, outputMs: 1000,
+  })
+})
+
 test('syncReasoningTtft labels each visible thinking header and clears stale labels', () => {
   const attrs = {}
   const header = {
@@ -620,16 +665,70 @@ test('syncReasoningTtft labels each visible thinking header and clears stale lab
     location: openTurnLocation(2, 10000),
   }
   const snapshot = { nodes: { get: key => (key === 'key-1' ? settled : undefined) } }
-  const view = { turns: { 2: { stepTtfts: { 3: 820 } } } }
+  const view = { turns: { 2: { stepTtfts: { 3: 820 }, stepThinkMs: { 3: 600 } } } }
   assert.equal(plugin.syncReasoningTtft(doc, snapshot, view, translate(localeDicts.zh)), 1)
-  assert.equal(root.attrs['data-turn-speed-ttft'], 'TTFT 0.82s')
-  assert.equal(header.attrs['data-turn-speed-ttft'], 'TTFT 0.82s')
+  assert.equal(root.attrs['data-turn-speed-ttft'], 'TTFT 0.82s · 思考 0.60s')
+  assert.equal(header.attrs['data-turn-speed-ttft'], 'TTFT 0.82s · 思考 0.60s')
   assert.match(attrs.title, /本次模型连接的首字耗时/)
+  assert.match(attrs.title, /本次思考实际耗时/)
 
   const missing = { nodes: { get: () => undefined } }
   assert.equal(plugin.syncReasoningTtft(doc, missing, view, translate(localeDicts.zh)), 0)
   assert.equal(root.attrs['data-turn-speed-ttft'], undefined)
   assert.equal(header.attrs['data-turn-speed-ttft'], undefined)
+  assert.equal(attrs.title, undefined)
+})
+
+test('syncOutputTiming labels the first response Markdown block and skips reasoning bodies', () => {
+  const attrs = {}
+  let seat
+  const outputRoot = {
+    attrs,
+    parentElement: { closest: () => null },
+    closest(selector) {
+      if (selector === '[data-chat-node-key]') return seat
+      if (selector === '[data-variant="think"]') return null
+      return null
+    },
+    setAttribute(name, value) { attrs[name] = value },
+    removeAttribute(name) { delete attrs[name] },
+  }
+  const reasoningAttrs = {}
+  const reasoningRoot = {
+    attrs: reasoningAttrs,
+    closest(selector) {
+      if (selector === '[data-chat-node-key]') return seat
+      if (selector === '[data-variant="think"]') return {}
+      return null
+    },
+    setAttribute(name, value) { reasoningAttrs[name] = value },
+    removeAttribute(name) { delete reasoningAttrs[name] },
+  }
+  seat = {
+    getAttribute(name) { return name === 'data-chat-node-key' ? 'key-1' : null },
+    querySelectorAll(selector) {
+      return selector === '[class*="markdown"]' ? [outputRoot, reasoningRoot] : []
+    },
+  }
+  const doc = {
+    querySelectorAll(selector) {
+      return selector === '[data-chat-node-key][data-chat-flow-kind="assistant-step"]' ? [seat] : []
+    },
+  }
+  const settled = {
+    kind: 'assistant-step',
+    data: { status: 'settled', turn: 2, step: 3, time: 12000, blocks: [{ kind: 'text', text: '答案' }] },
+    location: openTurnLocation(2, 10000),
+  }
+  const snapshot = { nodes: { get: key => (key === 'key-1' ? settled : undefined) } }
+  const view = { turns: { 2: { stepTtfts: { 3: 820 }, stepOutputMs: { 3: 500 } } } }
+  assert.equal(plugin.syncOutputTiming(doc, snapshot, view, translate(localeDicts.zh), null, null, 0), 1)
+  assert.equal(outputRoot.attrs['data-turn-speed-output'], '输出 0.50s')
+  assert.match(attrs.title, /本次输出实际耗时/)
+  assert.equal(reasoningRoot.attrs['data-turn-speed-output'], undefined)
+
+  assert.equal(plugin.syncOutputTiming(doc, snapshot, { turns: {} }, translate(localeDicts.zh), null, null, 0), 0)
+  assert.equal(outputRoot.attrs['data-turn-speed-output'], undefined)
   assert.equal(attrs.title, undefined)
 })
 

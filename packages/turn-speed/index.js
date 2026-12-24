@@ -14,7 +14,7 @@
 
 /** Projection key and the persisted-state generation. */
 export const TURN_SPEED_KEY = 'turnSpeed'
-const STATE_VERSION = 4
+const STATE_VERSION = 5
 
 /** A finite non-negative number, or null for anything else. */
 function measure(value) {
@@ -35,6 +35,18 @@ function record(value) {
 /** The smallest schema seat the projection registry needs: it only calls `parse`. */
 function schema(parse) {
   return { parse }
+}
+
+/** Validate a per-step millisecond map; invalid entries are omitted. */
+function readMsMap(value) {
+  const map = {}
+  const stored = record(value)
+  if (stored === null) return map
+  for (const step of Object.keys(stored)) {
+    const ms = measure(stored[step])
+    if (ms !== null) map[step] = ms
+  }
+  return map
 }
 
 /** Whether one stream chunk carries a generated token (same test as DSH's own TTFT). */
@@ -83,6 +95,83 @@ export function streamFirstTokenTime(stream) {
   return null
 }
 
+/**
+ * Time actually spent generating reasoning and output in one settled stream.
+ * `thinkMs` is the summed span of contiguous reasoning-token runs (first to
+ * last token of each run). `outputMs` sums the non-reasoning output runs
+ * (text and tool-call deltas); the final output run is closed at the
+ * completed assistant message time, so it includes the last flush.
+ * Returns null for a phase whose stream has no token.
+ */
+export function streamPhaseTimings(stream, completedTime) {
+  if (!Array.isArray(stream)) return { thinkMs: null, outputMs: null }
+  let thinkMs = 0
+  let outputMs = 0
+  let hasThink = false
+  let hasOutput = false
+  let phase = null
+  let start = 0
+  let last = 0
+  const close = end => {
+    if (phase === 'think') {
+      hasThink = true
+      thinkMs += Math.max(0, last - start)
+    } else if (phase === 'output') {
+      hasOutput = true
+      outputMs += Math.max(0, end - start)
+    }
+    phase = null
+  }
+  const push = (time, kind) => {
+    if (!Number.isFinite(time)) return
+    if (phase === kind) {
+      last = Math.max(last, time)
+      return
+    }
+    if (phase !== null) close(last)
+    phase = kind
+    start = time
+    last = time
+  }
+  for (const entry of stream) {
+    if (record(entry) === null) continue
+    if (entry.type === 'chunk') {
+      if (!Number.isFinite(entry.time) || !isTokenDelta(entry.chunk)) continue
+      push(entry.time, entry.chunk.type === 'reasoning-delta' ? 'think' : 'output')
+      continue
+    }
+    if (entry.type !== 'reasoning-chunks' && entry.type !== 'text-chunks'
+      && entry.type !== 'tool-call-chunks') continue
+    const fragments = entry.type === 'tool-call-chunks' ? entry.args : entry.texts
+    if (!Array.isArray(fragments) || !Number.isFinite(entry.time0)) continue
+    let time = entry.time0
+    for (let index = 0; index < fragments.length; index += 1) {
+      if (index > 0) time += Number.isFinite(entry.dt?.[index - 1]) ? entry.dt[index - 1] : 0
+      const fragment = fragments[index]
+      if (entry.type === 'reasoning-chunks') {
+        if (typeof fragment === 'string' && fragment !== '') push(time, 'think')
+      } else if (entry.type === 'text-chunks') {
+        if (typeof fragment === 'string' && fragment !== '') push(time, 'output')
+      } else {
+        // A name-bearing tool-call run starts with a token at time0 even when
+        // the arguments themselves are still empty.
+        if (index === 0 && entry.name !== undefined) push(time, 'output')
+        if (typeof fragment === 'string' && fragment !== '') push(time, 'output')
+      }
+    }
+  }
+  if (phase === 'output') {
+    const end = Number.isFinite(completedTime) && completedTime > last ? completedTime : last
+    close(end)
+  } else if (phase !== null) {
+    close(last)
+  }
+  return {
+    thinkMs: hasThink ? thinkMs : null,
+    outputMs: hasOutput ? outputMs : null,
+  }
+}
+
 /** Provider-reported output tokens of one assistant message, or null. */
 function outputTokensOf(usage) {
   const bucket = record(usage)
@@ -111,6 +200,10 @@ function emptyTurn() {
     ttftFirstMs: null,
     /** Per-step first-token latency in ms, keyed by the step number. */
     stepTtfts: {},
+    /** Per-step actual reasoning-token span in ms, keyed by the step number. */
+    stepThinkMs: {},
+    /** Per-step output-token span until message completion, in ms. */
+    stepOutputMs: {},
     /** `turn/start` timestamp: the round begins when the model starts on the prompt. */
     startTime: null,
     /** `turn/end` timestamp; null while the turn is still running. */
@@ -127,14 +220,6 @@ function emptyState() {
 function readTurn(value) {
   const cell = record(value)
   if (cell === null) throw new Error('turnSpeed: a turn accumulator is not an object')
-  const stepTtfts = {}
-  const storedStepTtfts = record(cell.stepTtfts)
-  if (storedStepTtfts !== null) {
-    for (const step of Object.keys(storedStepTtfts)) {
-      const ms = measure(storedStepTtfts[step])
-      if (ms !== null) stepTtfts[step] = ms
-    }
-  }
   return {
     steps: count(cell.steps),
     tokens: measure(cell.tokens) ?? 0,
@@ -145,7 +230,9 @@ function readTurn(value) {
     ttftSumMs: measure(cell.ttftSumMs) ?? 0,
     ttftCount: count(cell.ttftCount),
     ttftFirstMs: measure(cell.ttftFirstMs),
-    stepTtfts,
+    stepTtfts: readMsMap(cell.stepTtfts),
+    stepThinkMs: readMsMap(cell.stepThinkMs),
+    stepOutputMs: readMsMap(cell.stepOutputMs),
     startTime: measure(cell.startTime),
     endTime: measure(cell.endTime),
   }
@@ -229,6 +316,13 @@ export function foldEvent(state, event) {
         spanMs: previous.spanMs + stepMs,
         spanTokens: previous.spanTokens + (tokens ?? 0),
       }
+      const phases = streamPhaseTimings(event.data.stream, event.time)
+      if (phases.thinkMs !== null) {
+        next.stepThinkMs = { ...(previous.stepThinkMs ?? {}), [String(open.step)]: phases.thinkMs }
+      }
+      if (phases.outputMs !== null) {
+        next.stepOutputMs = { ...(previous.stepOutputMs ?? {}), [String(open.step)]: phases.outputMs }
+      }
       if (first !== null) {
         const ttftMs = Math.max(0, first - open.startTime)
         next.ttftSumMs = previous.ttftSumMs + ttftMs
@@ -283,6 +377,8 @@ function readingOf(accumulator) {
     ttftFirstMs: accumulator.ttftFirstMs,
     ttftSteps: accumulator.ttftCount,
     stepTtfts: { ...accumulator.stepTtfts },
+    stepThinkMs: { ...accumulator.stepThinkMs },
+    stepOutputMs: { ...accumulator.stepOutputMs },
     steps: accumulator.steps,
     startTime: accumulator.startTime,
     endTime: accumulator.endTime,
@@ -311,14 +407,6 @@ function readView(value) {
   for (const key of Object.keys(source)) {
     const item = record(source[key])
     if (item === null) throw new Error('turnSpeed: a turn reading is not an object')
-    const stepTtfts = {}
-    const storedStepTtfts = record(item.stepTtfts)
-    if (storedStepTtfts !== null) {
-      for (const step of Object.keys(storedStepTtfts)) {
-        const ms = measure(storedStepTtfts[step])
-        if (ms !== null) stepTtfts[step] = ms
-      }
-    }
     turns[key] = {
       tps: measure(item.tps),
       estimated: item.estimated === true,
@@ -328,7 +416,9 @@ function readView(value) {
       ttftMs: measure(item.ttftMs),
       ttftFirstMs: measure(item.ttftFirstMs),
       ttftSteps: count(item.ttftSteps),
-      stepTtfts,
+      stepTtfts: readMsMap(item.stepTtfts),
+      stepThinkMs: readMsMap(item.stepThinkMs),
+      stepOutputMs: readMsMap(item.stepOutputMs),
       steps: count(item.steps),
       startTime: measure(item.startTime),
       endTime: measure(item.endTime),

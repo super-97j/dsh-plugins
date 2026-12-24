@@ -1,7 +1,7 @@
 {
   "name": "dsh-turn-speed",
   "version": "0.1.0",
-  "description": "Shows the whole turn's live model output speed beside the running status line, the turn average below the reply, and each reasoning step's TTFT before \"Think\" (decode time only, tool time excluded).",
+  "description": "Shows the whole turn's live model output speed beside the running status line, the turn average below the reply, each reasoning step's TTFT and actual thinking time before \"Think\", and each response's actual output time (decode time only, tool time excluded).",
   "license": "MIT",
   "author": "super-97j",
   "type": "module",
