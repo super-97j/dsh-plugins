@@ -26,7 +26,7 @@
 dsh plugin --profile <profile> add dsh-loom-quote
 ```
 
-安装后新开一个会话或刷新页面生效。需要 DSH `^0.3.0-rc.2`。
+安装后新开一个会话或刷新页面生效。需要 DSH `^0.4.0-alpha.1`。
 
 ## 构建
 

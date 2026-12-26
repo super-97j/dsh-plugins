@@ -4,6 +4,7 @@ import { QuoteFloat } from './quotes.js'
 import { ReflectionBubbles, type ReflectionRequest } from './reflections.js'
 import { installQuoteHighlights, selectedOccurrence, type ReflectionMark } from './quote-highlights.js'
 import { QuoteHubContext, type QuoteHub } from './api.js'
+import { turnStartsFromSnapshot } from './turn-starts.js'
 import './quote.css'
 
 declare const LOOM_QUOTE_CSS: string
@@ -89,9 +90,7 @@ export function apply(ctx: any) {
     turnStarts: (sessionId: string) => {
       try {
         const snapshot = ctx.get('uiConversation')?.binding(sessionId)?.target('chat').getSnapshot()
-        const starts = new Map<number, number>()
-        for (const [turn, timing] of snapshot?.legacy?.turnTimings ?? []) starts.set(turn, timing.startTime)
-        return starts
+        return turnStartsFromSnapshot(snapshot)
       } catch {
         return new Map()
       }
