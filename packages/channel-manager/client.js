@@ -74,6 +74,7 @@ window.__ModuleLoader__.load({
       planSummaryPayback: '已回本 {done}/{total}',
       planFooterCycle: '本周期 原价 {used} / {fee}',
       planFooterSummary: '本周期 原价 {used} / 月费 {fee}',
+      planFooterShare: '占本周期原价 {percent}',
       planFooterAllowanceUnset: '额度 —',
       deepseekAccountBalance: 'DeepSeek 账号余额',
       turnCostLabel: '本轮原价',
@@ -332,6 +333,7 @@ window.__ModuleLoader__.load({
       planSummaryPayback: 'paid back {done}/{total}',
       planFooterCycle: 'Cycle list {used} / {fee}',
       planFooterSummary: 'Cycle list {used} / fee {fee}',
+      planFooterShare: 'Share of cycle list price {percent}',
       planFooterAllowanceUnset: 'allowance —',
       deepseekAccountBalance: 'DeepSeek account balance',
       turnCostLabel: 'Turn list price',
@@ -2299,6 +2301,10 @@ window.__ModuleLoader__.load({
         const rb = rank.has(b.provider) ? rank.get(b.provider) : Number.MAX_SAFE_INTEGER
         return ra - rb
       })
+      // Each row's share of the card's cycle total, so the shares add up to 100%.
+      for (const row of rows) {
+        row.share = used > 0 ? (row.payback.used / used) * 100 : null
+      }
       return { rows, today, used, paid, done, total: entries.length }
     }
 
@@ -3247,7 +3253,11 @@ window.__ModuleLoader__.load({
 .chm-today-total { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .chm-today-rows { display: flex; flex-direction: column; gap: 2px; padding-top: 5px; border-top: 1px solid var(--dsw-alias-border-l1); }
 .chm-today-row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 1px 8px; min-width: 0; }
-.chm-today-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 17px; color: var(--dsw-alias-label-secondary); }
+.chm-today-name { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; gap: 5px; font-size: 11px; line-height: 17px; color: var(--dsw-alias-label-secondary); }
+.chm-today-name-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chm-today-share { flex: none; font-size: 10.5px; line-height: 15px; color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chm-today-share-bar { flex: none; align-self: center; width: 24px; height: 3px; border-radius: 999px; background: var(--dsw-alias-label-dimmed, #e1e5ee); overflow: hidden; }
+.chm-today-share-fill { display: block; height: 100%; border-radius: inherit; background: var(--dsw-alias-brand-primary); }
 .chm-today-amount { flex: none; font-size: 11px; line-height: 17px; font-weight: 600; color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; }
 .chm-today-summary { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 8px; margin-top: -2px; font-size: 10.5px; line-height: 15px; color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
 .chm-today-cycle { flex: 1 1 100%; min-width: 0; font-size: 10.5px; line-height: 15px; color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
@@ -3497,9 +3507,24 @@ window.__ModuleLoader__.load({
                 used: money(payback.cumulative), paid: money(payback.paidAll), months: payback.months,
               }))
             }
-            const title = [row.name, translate('planSummaryToday', { amount: money(row.amount) }), ...detail].join('\n')
+            const shareText = typeof row.share === 'number' && Number.isFinite(row.share) ? formatPercent(row.share) : ''
+            const title = [
+              row.name,
+              ...(shareText ? [translate('planFooterShare', { percent: shareText })] : []),
+              translate('planSummaryToday', { amount: money(row.amount) }),
+              ...detail,
+            ].join('\n')
             return h('div', { key: row.provider, className: 'chm-today-row', title },
-              h('span', { className: 'chm-today-name' }, row.name),
+              h('span', { className: 'chm-today-name' },
+                h('span', { className: 'chm-today-name-text' }, row.name),
+                shareText ? h('span', { className: 'chm-today-share' }, shareText) : null,
+                shareText ? h('span', { className: 'chm-today-share-bar', 'aria-hidden': 'true' },
+                  h('span', {
+                    className: 'chm-today-share-fill',
+                    style: { width: `${Math.max(0, Math.min(100, row.share))}%` },
+                  }),
+                ) : null,
+              ),
               h('span', { className: 'chm-today-amount' }, money(row.amount)),
               h('span', { className: 'chm-today-cycle' },
                 cycleText,

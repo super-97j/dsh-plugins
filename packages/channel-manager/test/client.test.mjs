@@ -283,10 +283,23 @@ test('planFooterSummary exposes current-cycle usage, payback and header totals f
   assert.ok(Math.abs(summary.paid - (140 + 31 + 70 + 39)) < 1e-9)
   assert.equal(summary.done, 1)
 
+  // Each row carries its share of the cycle total; the shares add up to 100%.
+  assert.ok(Math.abs(alpha.share - (120 / summary.used) * 100) < 1e-9)
+  assert.ok(Math.abs(delta.share - (83.71 / summary.used) * 100) < 1e-9)
+  const shareSum = summary.rows.reduce((total, row) => total + row.share, 0)
+  assert.ok(Math.abs(shareSum - 100) < 1e-9)
+
   // No recorded plans → nothing to show.
   const empty = plugin.planFooterSummary({}, usage)
   assert.equal(empty.rows.length, 0)
   assert.equal(empty.total, 0)
+
+  // A zero cycle total has no meaningful share.
+  const zero = plugin.planFooterSummary(
+    { alpha: { tier: '包月', fee: 10, currency: 'CNY' } },
+    { day: '2026-12-20', currency: 'CNY', symbol: '¥', rates: { USD: 1, CNY: 6.7038 } },
+  )
+  assert.equal(zero.rows[0].share, null)
 
   // Rows follow the channel manager's channel order; providers not listed
   // there keep their original order after the ranked ones.
