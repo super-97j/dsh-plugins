@@ -15,7 +15,7 @@
 dsh plugin --profile <profile> add dsh-turn-headings
 ```
 
-安装后刷新页面。需要 DSH `^0.3.0-rc.4`。
+安装后刷新页面。需要 DSH `^0.4.0-alpha.1`。
 
 ## 说明
 

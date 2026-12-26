@@ -32,7 +32,7 @@
 
 ## 安装
 
-- 需要 DSH `^0.3.0-rc.4`。
+- 需要 DSH `^0.4.0-alpha.1`。
 - 插件管理器按本地目录安装 `packages/model-provider-label`（包名 `dsh-model-provider-label`）。
 - 无配置项。停用或卸载后立即恢复宿主默认标签。
 
