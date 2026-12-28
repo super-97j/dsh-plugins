@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { BookmarkPlus } from 'lucide-react'
-import { QuoteFloat } from './quotes.js'
+import { QuoteFloat, type QuoteWorkspace } from './quotes.js'
 import { ReflectionBubbles, type ReflectionRequest } from './reflections.js'
 import { installQuoteHighlights, selectedOccurrence, type ReflectionMark } from './quote-highlights.js'
 import { QuoteHubContext, type QuoteHub } from './api.js'
@@ -46,7 +46,7 @@ function exactSelectedText(fallback: string): string {
   }
 }
 
-export const inject = ['slots', 'sessions', 'uiWorkspace']
+export const inject = ['slots', 'sessions', 'uiWorkspace', 'workspaces']
 
 export function apply(ctx: any) {
   ctx.effect(() => {
@@ -59,6 +59,7 @@ export function apply(ctx: any) {
 
   const reflection = store<ReflectionRequest | undefined>(undefined)
   const marks = store<ReflectionMark[]>([])
+  const workspace = store<QuoteWorkspace>({})
   const notice = store('')
   let alarm: number | undefined
   const notify = (text: string) => {
@@ -85,6 +86,60 @@ export function apply(ctx: any) {
     },
   }
 
+  const workspaceFor = (sessionId: string | undefined) => {
+    if (!sessionId) return undefined
+    try {
+      const sessions = ctx.sessions.list.getSnapshot()
+      const items = ctx.workspaces.list.getSnapshot().items
+      const seen = new Set<string>()
+      let current: string | undefined = sessionId
+      while (current && !seen.has(current)) {
+        seen.add(current)
+        const found = items.find((item: any) => item.sessionIds.includes(current))
+        if (found) return found
+        current = sessions.byId?.[current]?.parentId
+      }
+    } catch {
+      // Workspace state is not ready yet; the subscription will update it.
+    }
+    return undefined
+  }
+
+  ctx.effect(() => {
+    const update = () => {
+      try {
+        const snapshot = ctx.sessions.list.getSnapshot()
+        const main = Object.values(snapshot.byId ?? {}).find((row: any) => (row.retainedBy?.mainView ?? 0) > 0) as any
+        const previous = workspace.get()
+        if (!main) {
+          // No conversation is open (e.g. the plugins page): keep the last workspace context.
+          if (previous.sessionId === undefined) return
+          workspace.set(previous.workspaceId || previous.workspaceTitle ? { ...previous, sessionId: undefined } : {})
+          return
+        }
+        const found = workspaceFor(main.id)
+        const next: QuoteWorkspace = {
+          sessionId: main.id,
+          ...(found ? { workspaceId: found.workspaceId, workspaceTitle: found.title, workspacePath: found.path } : {}),
+        }
+        if (previous.sessionId === next.sessionId
+          && previous.workspaceId === next.workspaceId
+          && previous.workspaceTitle === next.workspaceTitle
+          && previous.workspacePath === next.workspacePath) return
+        workspace.set(next)
+      } catch {
+        workspace.set({})
+      }
+    }
+    const stopSessions = ctx.sessions.list.subscribe(update)
+    const stopWorkspaces = ctx.workspaces.list.subscribe(update)
+    update()
+    return () => {
+      stopSessions()
+      stopWorkspaces()
+    }
+  })
+
   ctx.effect(() => installQuoteHighlights({
     marks: marks.set,
     turnStarts: (sessionId: string) => {
@@ -101,7 +156,7 @@ export function apply(ctx: any) {
     ctx.slots.inject(name, () => ctx.slots.register({ name, ...opts }, view))
 
   add('shell.overlay', { id: 'loom-quote-float', order: -50 }, function QuotesFloat() {
-    return <QuoteHubContext.Provider value={hub}><QuoteFloat reflection={reflection} /></QuoteHubContext.Provider>
+    return <QuoteHubContext.Provider value={hub}><QuoteFloat reflection={reflection} workspace={workspace} /></QuoteHubContext.Provider>
   })
   add('shell.overlay', { id: 'loom-quote-toast', order: 100 }, function Toast() {
     const text = notice.use()
@@ -150,9 +205,16 @@ export function apply(ctx: any) {
         const range = selected.getRangeAt(0)
         const anchor = range.getBoundingClientRect()
         const occurrence = selectedOccurrence(range, text)
+        const ws = workspaceFor(sessionId)
         clearSelection()
         dismiss()
-        reflection.set({ source: { text, sessionId, sessionTitle: title, messageKey, occurrence }, anchor })
+        reflection.set({
+          source: {
+            text, sessionId, sessionTitle: title, messageKey, occurrence,
+            ...(ws ? { workspaceId: ws.workspaceId, workspaceTitle: ws.title } : {}),
+          },
+          anchor,
+        })
       }
       return <button type="button" className="loom-quote-selection-action" onMouseDown={event => event.preventDefault()} onClick={begin}>
         <BookmarkPlus size={14} aria-hidden />记下

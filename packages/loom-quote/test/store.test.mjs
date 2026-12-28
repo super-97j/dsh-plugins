@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { createQuoteStore, isPreformattedQuote, parseQuoteImage, recallReflections, QuoteError } from '../lib/store.js'
+import { createQuoteStore, filterByScope, isPreformattedQuote, parseQuoteImage, recallReflections, QuoteError } from '../lib/store.js'
 import { searchQuotes, searchReflections } from '../lib/context.js'
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
@@ -206,6 +206,96 @@ test('concurrent writes serialize and all persist', async () => {
     assert.equal((await store.list()).length, 12)
     const again = createQuoteStore({ dir })
     assert.equal((await again.list()).length, 12)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('scope settings default to workspace, persist, and reject unknown values', async () => {
+  const { dir, store } = await freshStore()
+  try {
+    assert.deepEqual(await store.settings(), { scope: 'workspace' })
+    await store.setScope('global')
+    assert.deepEqual(await store.settings(), { scope: 'global' })
+    const reloaded = createQuoteStore({ dir })
+    assert.deepEqual(await reloaded.settings(), { scope: 'global' })
+    await expectError(store.setScope('team'), 400, /范围/)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('quotes and reflections keep their workspace and scope filters them', async () => {
+  const workspaces = {
+    'session-a': { id: 'ws-a', title: '工作区 A' },
+    'session-b': { id: 'ws-b', title: '工作区 B' },
+  }
+  const { dir, store } = await freshStore({
+    resolveWorkspace: ({ sessionId, workspaceId }) =>
+      workspaces[sessionId] ?? Object.values(workspaces).find(workspace => workspace.id === workspaceId),
+  })
+  try {
+    const a = await store.save({ text: '同句话', sessionId: 'session-a', sessionTitle: '会话 A' })
+    const b = await store.save({ text: '同句话', sessionId: 'session-b', sessionTitle: '会话 B' })
+    assert.notEqual(a, b)
+    await store.reflect({ id: a, reflection: '来自 A 的想法' })
+    await store.reflect({ id: b, reflection: '来自 B 的想法' })
+    const manualA = await store.save({ text: '手动摘录', workspaceId: 'ws-a' })
+    const manualB = await store.save({ text: '手动摘录', workspaceId: 'ws-b' })
+    assert.notEqual(manualA, manualB)
+
+    const quotes = await store.list()
+    const byId = Object.fromEntries(quotes.map(quote => [quote.id, quote]))
+    assert.equal(byId[a].workspaceId, 'ws-a')
+    assert.equal(byId[a].workspaceTitle, '工作区 A')
+    assert.equal(byId[b].workspaceId, 'ws-b')
+    assert.equal(byId[manualA].workspaceId, 'ws-a')
+    assert.equal(byId[manualB].workspaceId, 'ws-b')
+
+    assert.equal(filterByScope(quotes, 'workspace', 'ws-a').length, 2)
+    assert.equal(filterByScope(quotes, 'workspace', 'ws-b').length, 2)
+    assert.equal(filterByScope(quotes, 'global', 'ws-a').length, 4)
+    assert.equal(filterByScope(quotes, 'workspace', undefined).length, 0)
+
+    const reflections = await store.reflections()
+    assert.equal(reflections[0].workspaceId === 'ws-a' || reflections[0].workspaceId === 'ws-b', true)
+    const recalledA = await store.recall('session-a', '想法', { scope: 'workspace', workspaceId: 'ws-a' })
+    assert.equal(recalledA.length, 1)
+    assert.equal(recalledA[0]['本人感悟'], '来自 A 的想法')
+    const recalledB = await store.recall('session-a', '想法', { scope: 'workspace', workspaceId: 'ws-b' })
+    assert.equal(recalledB.length, 1)
+    assert.equal(recalledB[0]['本人感悟'], '来自 B 的想法')
+    const recalledAll = await store.recall('session-a', '想法', { scope: 'global', workspaceId: 'ws-a' })
+    assert.equal(recalledAll.length, 2)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('legacy quotes link to the workspace of their source session on read', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'loom-quote-test-'))
+  try {
+    await writeFile(join(dir, 'quotes.json'), JSON.stringify({
+      version: 1,
+      quotes: [
+        { id: 'q1', text: '旧摘句', createdAt: '2026-01-01T00:00:00.000Z', sessionId: 'session-a', sessionTitle: '旧会话' },
+        { id: 'q2', text: '旧手动摘句', createdAt: '2026-01-01T00:00:01.000Z' },
+      ],
+    }))
+    const store = createQuoteStore({
+      dir,
+      resolveWorkspace: ({ sessionId }) =>
+        sessionId === 'session-a' ? { id: 'ws-a', title: '工作区 A' } : undefined,
+    })
+    const quotes = await store.list()
+    const byId = Object.fromEntries(quotes.map(quote => [quote.id, quote]))
+    assert.equal(byId.q1.workspaceId, 'ws-a')
+    assert.equal(byId.q1.workspaceTitle, '工作区 A')
+    assert.equal(byId.q2.workspaceId, undefined)
+    assert.deepEqual(await store.settings(), { scope: 'workspace' })
+    const saved = JSON.parse(await readFile(join(dir, 'quotes.json'), 'utf8'))
+    assert.equal(saved.version, 2)
+    assert.equal(saved.quotes.find(quote => quote.id === 'q1').workspaceId, 'ws-a')
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

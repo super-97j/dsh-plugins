@@ -126,9 +126,31 @@ export function recallReflections(notes, sessionId, question) {
   }))
 }
 
-const emptyState = () => ({ version: 1, quotes: [] })
+export const QUOTE_SCOPES = ['workspace', 'global']
+export const DEFAULT_QUOTE_SCOPE = 'workspace'
 
-export function createQuoteStore({ dir, now = () => new Date().toISOString(), createId = () => `loom-quote-${randomUUID()}` } = {}) {
+const normalizeScope = value => QUOTE_SCOPES.includes(value) ? value : DEFAULT_QUOTE_SCOPE
+const normalizeSettings = value => ({
+  scope: normalizeScope(isRecord(value) ? value.scope : undefined),
+})
+const emptyState = () => ({ version: 2, quotes: [], settings: { scope: DEFAULT_QUOTE_SCOPE } })
+
+/** Workspace scope keeps quotes and reflections from other workspaces out of the panel and context. */
+export function filterByScope(items, scope, workspaceId) {
+  if (scope !== 'workspace') return items
+  const target = typeof workspaceId === 'string' && workspaceId ? workspaceId : undefined
+  return items.filter(item => {
+    const owner = typeof item.workspaceId === 'string' && item.workspaceId ? item.workspaceId : undefined
+    return target === undefined ? owner === undefined : owner === target
+  })
+}
+
+export function createQuoteStore({
+  dir,
+  now = () => new Date().toISOString(),
+  createId = () => `loom-quote-${randomUUID()}`,
+  resolveWorkspace,
+} = {}) {
   if (typeof dir !== 'string' || !dir) throw new Error('createQuoteStore: dir is required')
   const dataFile = join(dir, 'quotes.json')
   const imageDir = join(dir, 'images')
@@ -146,7 +168,7 @@ export function createQuoteStore({ dir, now = () => new Date().toISOString(), cr
           const raw = await readFile(dataFile, 'utf8')
           const parsed = JSON.parse(raw)
           check(isRecord(parsed) && Array.isArray(parsed.quotes), '摘句存储文件格式异常')
-          state = { version: 1, quotes: parsed.quotes }
+          state = { version: 2, quotes: parsed.quotes, settings: normalizeSettings(parsed.settings) }
         } catch (error) {
           if (error && error.code === 'ENOENT') state = emptyState()
           else throw error
@@ -163,9 +185,41 @@ export function createQuoteStore({ dir, now = () => new Date().toISOString(), cr
     await rename(temporary, dataFile)
   }
 
+  function lookupWorkspace(query) {
+    if (typeof resolveWorkspace !== 'function') return undefined
+    try {
+      const found = resolveWorkspace(query)
+      return isRecord(found) && typeof found.id === 'string' && found.id ? found : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  /** Link legacy quotes to the workspace their source session belongs to, and refresh workspace titles. */
+  async function linkWorkspaces() {
+    let changed = false
+    for (const quote of state.quotes) {
+      const found = quote.workspaceId
+        ? lookupWorkspace({ workspaceId: quote.workspaceId })
+        : (quote.sessionId ? lookupWorkspace({ sessionId: quote.sessionId }) : undefined)
+      if (!found) continue
+      const title = sessionTitleOf(found.title)
+      if (!quote.workspaceId && quote.sessionId) {
+        quote.workspaceId = found.id
+        changed = true
+      }
+      if (title && quote.workspaceTitle !== title) {
+        quote.workspaceTitle = title
+        changed = true
+      }
+    }
+    if (changed) await persist()
+  }
+
   function exclusive(operation) {
     const run = lock.then(async () => {
       await ensureLoaded()
+      await linkWorkspaces()
       return operation()
     })
     lock = run.then(() => undefined, () => undefined)
@@ -201,11 +255,38 @@ export function createQuoteStore({ dir, now = () => new Date().toISOString(), cr
       reflectedAt: quote.reflectedAt ?? quote.createdAt,
       ...(quote.sessionId ? { sessionId: quote.sessionId } : {}),
       ...(quote.sessionTitle ? { sessionTitle: quote.sessionTitle } : {}),
+      ...(quote.workspaceId ? { workspaceId: quote.workspaceId } : {}),
+      ...(quote.workspaceTitle ? { workspaceTitle: quote.workspaceTitle } : {}),
       ...(quote.importance ? { importance: quote.importance } : {}),
     }))
     .sort((a, b) => b.reflectedAt.localeCompare(a.reflectedAt) || b.text.localeCompare(a.text)))
 
+  function workspaceOfInput(input, sessionId) {
+    const providedId = optionalText(input.workspaceId, 200, '工作区标识')
+    const found = (sessionId ? lookupWorkspace({ sessionId }) : undefined)
+      ?? (providedId ? lookupWorkspace({ workspaceId: providedId }) : undefined)
+    const id = found?.id ?? providedId
+    if (!id) return undefined
+    const title = sessionTitleOf(found?.title) ?? optionalText(input.workspaceTitle, 200, '工作区名称')
+    return { id, ...(title ? { title } : {}) }
+  }
+
   return {
+    async settings() {
+      return exclusive(async () => clone(state.settings))
+    },
+
+    async setScope(scope) {
+      return exclusive(async () => {
+        check(QUOTE_SCOPES.includes(scope), '无效的摘句范围')
+        if (state.settings.scope !== scope) {
+          state.settings.scope = scope
+          await persist()
+        }
+        return clone(state.settings)
+      })
+    },
+
     async list() {
       return exclusive(async () => clone([...state.quotes].sort((a, b) =>
         (b.createdAt ?? '').localeCompare(a.createdAt ?? '') || (b.id ?? '').localeCompare(a.id ?? ''))))
@@ -222,15 +303,23 @@ export function createQuoteStore({ dir, now = () => new Date().toISOString(), cr
         const messageKey = optionalText(input.messageKey, 1024, '消息标识')
         const sessionTitle = sessionTitleOf(input.sessionTitle)
         const occurrence = occurrenceOf(input.occurrence)
+        const workspace = workspaceOfInput(input, sessionId)
+        const workspaceId = workspace?.id
+        const workspaceTitle = workspace?.title
 
         // Saving the same line twice from the same conversation keeps one copy.
         if (!image) {
-          const existing = state.quotes.find(quote => quote.text === text && quote.sessionId === sessionId)
+          const existing = state.quotes.find(quote =>
+            quote.text === text
+            && quote.sessionId === sessionId
+            && (quote.workspaceId ?? undefined) === workspaceId)
           if (existing) {
             let changed = false
             if (messageKey && !existing.messageKey) { existing.messageKey = messageKey; changed = true }
             if (occurrence !== undefined && existing.occurrence === undefined) { existing.occurrence = occurrence; changed = true }
             if (sessionTitle && !existing.sessionTitle) { existing.sessionTitle = sessionTitle; changed = true }
+            if (workspaceId && !existing.workspaceId) { existing.workspaceId = workspaceId; changed = true }
+            if (workspaceTitle && !existing.workspaceTitle) { existing.workspaceTitle = workspaceTitle; changed = true }
             if (changed) await persist()
             return existing.id
           }
@@ -242,6 +331,8 @@ export function createQuoteStore({ dir, now = () => new Date().toISOString(), cr
         if (sessionTitle !== undefined) quote.sessionTitle = sessionTitle
         if (messageKey !== undefined) quote.messageKey = messageKey
         if (occurrence !== undefined) quote.occurrence = occurrence
+        if (workspaceId !== undefined) quote.workspaceId = workspaceId
+        if (workspaceTitle !== undefined) quote.workspaceTitle = workspaceTitle
         if (image) {
           await writeImage(id, image)
           quote.image = { name: image.name, mime: image.mime, size: image.size }
@@ -282,6 +373,9 @@ export function createQuoteStore({ dir, now = () => new Date().toISOString(), cr
         const messageKey = requiredText(input.messageKey, 1024, '消息标识')
         const occurrence = input.occurrence === undefined ? 0 : occurrenceOf(input.occurrence)
         const sessionTitle = sessionTitleOf(input.sessionTitle)
+        const workspace = workspaceOfInput(input, sessionId)
+        const workspaceId = workspace?.id
+        const workspaceTitle = workspace?.title
         const existing = state.quotes.find(quote =>
           quote.sessionId === sessionId
           && (quote.sourceText ?? quote.text) === text
@@ -292,6 +386,8 @@ export function createQuoteStore({ dir, now = () => new Date().toISOString(), cr
           existing.messageKey = messageKey
           existing.occurrence = occurrence
           if (sessionTitle && !existing.sessionTitle) existing.sessionTitle = sessionTitle
+          if (workspaceId && !existing.workspaceId) existing.workspaceId = workspaceId
+          if (workspaceTitle && !existing.workspaceTitle) existing.workspaceTitle = workspaceTitle
           existing.reflection = note
           existing.reflectedAt = now()
           await persist()
@@ -301,6 +397,8 @@ export function createQuoteStore({ dir, now = () => new Date().toISOString(), cr
         const id = createId()
         const quote = { id, text, createdAt: now(), sessionId, messageKey, occurrence, reflection: note, reflectedAt: now() }
         if (sessionTitle !== undefined) quote.sessionTitle = sessionTitle
+        if (workspaceId !== undefined) quote.workspaceId = workspaceId
+        if (workspaceTitle !== undefined) quote.workspaceTitle = workspaceTitle
         state.quotes.push(quote)
         await persist()
         return id
@@ -366,8 +464,11 @@ export function createQuoteStore({ dir, now = () => new Date().toISOString(), cr
       return exclusive(async () => reflectionRows())
     },
 
-    async recall(sessionId, question) {
-      return exclusive(async () => recallReflections(reflectionRows(), sessionId, question))
+    async recall(sessionId, question, scope = {}) {
+      return exclusive(async () => {
+        const mode = QUOTE_SCOPES.includes(scope.scope) ? scope.scope : state.settings.scope
+        return recallReflections(filterByScope(reflectionRows(), mode, scope.workspaceId), sessionId, question)
+      })
     },
 
     async image(id) {

@@ -147,11 +147,11 @@ export function ReflectionEditor({request,close}:{request:ReflectionRequest;clos
         await api('quote.reflect',{id:source.id!,reflection})
       }else if(reflection){
         if(!source.sessionId||!source.messageKey){setError('请重新选择原文');setBusy(false);return}
-        const {sessionId,sessionTitle,messageKey,text,occurrence}=source
-        await api('quote.reflect',{sessionId,sessionTitle,messageKey,text,occurrence,reflection})
+        const {sessionId,sessionTitle,messageKey,text,occurrence,workspaceId,workspaceTitle}=source
+        await api('quote.reflect',{sessionId,sessionTitle,messageKey,text,occurrence,reflection,...(workspaceId?{workspaceId}:{}),...(workspaceTitle?{workspaceTitle}:{})})
       }else{
-        const {sessionId,sessionTitle,messageKey,text}=source
-        await api('quote.save',{text,sessionId,sessionTitle,messageKey})
+        const {sessionId,sessionTitle,messageKey,text,workspaceId,workspaceTitle}=source
+        await api('quote.save',{text,sessionId,sessionTitle,messageKey,...(workspaceId?{workspaceId}:{}),...(workspaceTitle?{workspaceTitle}:{})})
       }
       window.dispatchEvent(new Event('loom-quote:quote-saved'))
       notify(editing?(remove?'已删除感悟，保留摘句':'已保存感悟'):(reflection?'已记下摘句和感悟':'已记下摘句'));close()

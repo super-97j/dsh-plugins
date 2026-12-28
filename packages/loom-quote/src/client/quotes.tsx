@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,type PointerEvent as ReactPointerEvent} from 'react'
-import {ArrowUpRight,ChevronLeft,ChevronRight,Copy,GripVertical,ImagePlus,Maximize2,Minimize2,Minus,Pencil,Quote as QuoteIcon,RefreshCw,Search,Star,Trash2,X} from 'lucide-react'
+import {ArrowUpRight,ChevronLeft,ChevronRight,Copy,Folder,Globe,GripVertical,ImagePlus,Maximize2,Minimize2,Minus,Pencil,Quote as QuoteIcon,RefreshCw,Search,Star,Trash2,X} from 'lucide-react'
 import {createPortal} from 'react-dom'
-import type {Quote,QuoteImportance} from './types.js'
+import type {Quote,QuoteImportance,QuoteScope} from './types.js'
 import {ReflectionEditor,type ReflectionRequest} from './reflections.js'
 import {isPreformattedQuote} from './quote-format.js'
 import {api,base,useLoom} from './kit.js'
@@ -9,6 +9,7 @@ import './quote.css'
 
 const EDGE=8
 type Placement={x:number;y:number;collapsed:boolean;auto?:boolean}
+export interface QuoteWorkspace{sessionId?:string;workspaceId?:string;workspaceTitle?:string;workspacePath?:string}
 
 function savedPlacement(key:string):Placement|undefined{
   try{
@@ -76,8 +77,12 @@ const fileBase64=(file:File)=>new Promise<string>((resolve,reject)=>{
 })
 
 /** A frame-wide floating window: drag to move, collapse to a pill, expand to browse. */
-export function QuoteFloat({reflection}:{reflection:{use:()=>ReflectionRequest|undefined;set:(value:ReflectionRequest|undefined)=>void}}){
+export function QuoteFloat({reflection,workspace:workspaceStore}:{
+  reflection:{use:()=>ReflectionRequest|undefined;set:(value:ReflectionRequest|undefined)=>void}
+  workspace:{use:()=>QuoteWorkspace}
+}){
   const request=reflection.use()
+  const workspace=workspaceStore.use()
   const {notify,openSession}=useLoom()
   const storageKey='loom-quote:quote-float-placement:v2'
   const [layout,setLayout]=useState<Placement>(()=>{
@@ -94,6 +99,9 @@ export function QuoteFloat({reflection}:{reflection:{use:()=>ReflectionRequest|u
   const drag=useRef<{pointer:number;px:number;py:number;ox:number;oy:number}|null>(null)
 
   const [items,setItems]=useState<Quote[]>()
+  const [scope,setScope]=useState<QuoteScope>('workspace')
+  const [scopeBusy,setScopeBusy]=useState(false)
+  const scopeBusyRef=useRef(false)
   const [query,setQuery]=useState('')
   const [favoritesOnly,setFavoritesOnly]=useState(false)
   const [error,setError]=useState('')
@@ -119,14 +127,34 @@ export function QuoteFloat({reflection}:{reflection:{use:()=>ReflectionRequest|u
   const load=useCallback(async()=>{
     const version=++generation.current
     try{
-      const data=await api<{quotes:Quote[]}>('quote.list')
+      const data=await api<{quotes:Quote[];settings?:{scope?:QuoteScope}}>('quote.list')
       if(generation.current!==version)return
       setItems(current=>current&&JSON.stringify(current)===JSON.stringify(data.quotes)?current:data.quotes)
+      if(!scopeBusyRef.current&&(data.settings?.scope==='workspace'||data.settings?.scope==='global'))setScope(data.settings.scope)
       setOffline(false);setError('')
     }catch{
       if(generation.current===version)setOffline(true)
     }
   },[])
+
+  async function changeScope(next:QuoteScope){
+    if(scopeBusy||next===scope)return
+    const previous=scope
+    scopeBusyRef.current=true
+    setScopeBusy(true)
+    setScope(next)
+    try{
+      const data=await api<{settings?:{scope?:QuoteScope}}>('settings.set',{scope:next})
+      const saved=data.settings?.scope
+      if(saved==='workspace'||saved==='global')setScope(saved)
+    }catch(e){
+      setScope(previous)
+      notify(e instanceof Error?e.message:'范围保存失败，请稍后重试')
+    }finally{
+      scopeBusyRef.current=false
+      setScopeBusy(false)
+    }
+  }
 
   useEffect(()=>{
     void load()
@@ -276,7 +304,12 @@ export function QuoteFloat({reflection}:{reflection:{use:()=>ReflectionRequest|u
     setAdding(true);setError('')
     try{
       const image=photo?{name:photo.file.name||'图片',mime:photo.file.type,data:await fileBase64(photo.file)}:undefined
-      await api('quote.save',{text:value,...(image?{image}:{})})
+      const workspaceId=workspace.workspaceId
+      await api('quote.save',{
+        text:value,
+        ...(workspaceId?{workspaceId,...(workspace.workspaceTitle?{workspaceTitle:workspace.workspaceTitle}:{})}:{}),
+        ...(image?{image}:{}),
+      })
       setDraft('')
       setPhoto(undefined)
       await load()
@@ -348,13 +381,22 @@ export function QuoteFloat({reflection}:{reflection:{use:()=>ReflectionRequest|u
   const setCollapsed=(collapsed:boolean)=>setLayout(l=>({...l,collapsed}))
   const needle=query.trim().toLowerCase()
   const importanceLabel=(importance?:QuoteImportance)=>importance==='important'?'收藏 重要摘句':''
-  const shown=items?.filter(item=>(!favoritesOnly||item.importance==='important')&&
-    (!needle||[item.text,item.reflection,item.sessionTitle,item.image?.name,importanceLabel(item.importance)].some(value=>value?.toLowerCase().includes(needle))))
+  const currentWorkspaceId=workspace.workspaceId
+  const workspaceTabLabel=currentWorkspaceId?'本工作区':'未归属'
+  const scopedItems=items?.filter(item=>scope==='global'||(currentWorkspaceId?item.workspaceId===currentWorkspaceId:!item.workspaceId))
+  const scopeCount=scopedItems?.length??0
+  const shown=scopedItems?.filter(item=>(!favoritesOnly||item.importance==='important')&&
+    (!needle||[item.text,item.reflection,item.workspaceTitle,item.sessionTitle,item.image?.name,importanceLabel(item.importance)].some(value=>value?.toLowerCase().includes(needle))))
+  const sourceOf=(item:Quote)=>{
+    const parts=[scope==='global'?item.workspaceTitle:undefined,item.sessionTitle].filter((value):value is string=>!!value)
+    if(parts.length)return parts.join(' · ')
+    return item.sessionId?undefined:'手动记录'
+  }
   const previewItemOf=(item:Quote):PreviewItem=>({
     id:item.id,
     ...(item.image?{image:`${base}image?id=${encodeURIComponent(item.id)}`,alt:item.image.name||'图片摘句'}:{}),
     text:item.text,reflection:item.reflection,importance:item.importance,
-    ...(item.sessionTitle?{source:item.sessionTitle}:item.sessionId?{}:{source:'手动记录'}),
+    ...(sourceOf(item)?{source:sourceOf(item)}:{}),
     createdAt:item.createdAt,
   })
   const openPreview=(item:Quote)=>{
@@ -365,7 +407,7 @@ export function QuoteFloat({reflection}:{reflection:{use:()=>ReflectionRequest|u
   const openEditPreview=(item:Quote,image:string|undefined,alt:string,text:string)=>{
     const current:PreviewItem={
       id:item.id,...(image?{image,alt}:{}),text,reflection:item.reflection,importance:item.importance,
-      ...(item.sessionTitle?{source:item.sessionTitle}:item.sessionId?{}:{source:'手动记录'}),
+      ...(sourceOf(item)?{source:sourceOf(item)}:{}),
       createdAt:item.createdAt,
     }
     const list=shown?.length?shown.map(entry=>entry.id===item.id?current:previewItemOf(entry)):[current]
@@ -381,9 +423,9 @@ export function QuoteFloat({reflection}:{reflection:{use:()=>ReflectionRequest|u
         onPointerDown={beginDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}>
         <GripVertical size={14}/>
       </span>
-      <button type="button" className="loom-quote-quote-float-pill" aria-label={`展开摘句（${items?.length??0} 句）`}
+      <button type="button" className="loom-quote-quote-float-pill" aria-label={`展开摘句（${scopeCount} 句）`}
         title="展开摘句" aria-expanded={false} onClick={()=>setCollapsed(false)}>
-        <QuoteIcon size={14} aria-hidden/><span>摘句</span><span className="loom-quote-quote-float-count">{items?.length??0}</span>
+        <QuoteIcon size={14} aria-hidden/><span>摘句</span><span className="loom-quote-quote-float-count">{scopeCount}</span>
       </button>
     </div>
     <div className="loom-quote-quote-float-panel">
@@ -391,10 +433,29 @@ export function QuoteFloat({reflection}:{reflection:{use:()=>ReflectionRequest|u
         onPointerDown={event=>{if((event.target as HTMLElement).closest('button'))return;beginDrag(event)}}
         onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}>
         <GripVertical size={16} className="loom-quote-quote-float-grip" aria-hidden/>
-        <h2 className="loom-quote-quote-float-title">我的摘句<span className="loom-quote-quote-float-badge">{items?.length??0}</span></h2>
+        <h2 className="loom-quote-quote-float-title">我的摘句<span className="loom-quote-quote-float-badge">{scopeCount}</span></h2>
         <button type="button" className="loom-quote-quote-float-btn" aria-label="收起摘句" title="收起摘句" onClick={()=>setCollapsed(true)}><Minus size={16}/></button>
       </header>
       <div className="loom-quote-quote-float-body">
+        <div className="loom-quote-quote-float-scope">
+          <div className="loom-quote-quote-float-scope-tabs" role="group" aria-label="摘句范围"
+            aria-describedby="loom-quote-scope-where loom-quote-scope-hint">
+            <button type="button" className={'loom-quote-quote-float-scope-tab'+(scope==='workspace'?' is-active':'')}
+              aria-pressed={scope==='workspace'} disabled={scopeBusy}
+              title={currentWorkspaceId?`只看「${workspace.workspaceTitle||'当前工作区'}」的摘句，助手也只参考本工作区`:'当前对话不在工作区，只显示未归属的摘句'}
+              onClick={()=>void changeScope('workspace')}><Folder size={13} aria-hidden/>{workspaceTabLabel}</button>
+            <button type="button" className={'loom-quote-quote-float-scope-tab'+(scope==='global'?' is-active':'')}
+              aria-pressed={scope==='global'} disabled={scopeBusy}
+              title="查看所有工作区的摘句，助手也可参考所有工作区" onClick={()=>void changeScope('global')}><Globe size={13} aria-hidden/>全局</button>
+          </div>
+          <span id="loom-quote-scope-where" className="loom-quote-quote-float-scope-where"
+            title={scope==='workspace'?(workspace.workspacePath||workspace.workspaceTitle):'所有工作区'}>
+            {scope==='workspace'?(workspace.workspaceTitle||'未归属工作区'):'所有工作区'}
+          </span>
+        </div>
+        <p id="loom-quote-scope-hint" className="loom-quote-quote-float-scope-hint">
+          {scope==='workspace'?'助手也只参考本工作区':'助手可参考所有工作区'}
+        </p>
         {offline&&<div className="loom-quote-quote-float-error" role="status"><span>暂时无法更新，显示上次内容</span>
           <button type="button" className="loom-quote-quote-float-btn" onClick={()=>void load()}><RefreshCw size={14}/>重新加载</button></div>}
         {error&&<div className="loom-quote-quote-float-error" role="alert"><span>{error}</span>
@@ -433,6 +494,13 @@ export function QuoteFloat({reflection}:{reflection:{use:()=>ReflectionRequest|u
           :items.length===0?<div className="loom-quote-quote-float-empty">
             <strong>还没有摘句</strong>
             <p>在对话里选中一句话点「记下这句」，或直接在上面输入、粘贴想记的句子，就会出现在这里。</p>
+          </div>:scopedItems!.length===0?<div className="loom-quote-quote-float-empty">
+            <strong>{scope==='workspace'
+              ? (currentWorkspaceId?(workspace.workspaceTitle?`「${workspace.workspaceTitle}」还没有摘句`:'当前工作区还没有摘句'):'当前不在工作区')
+              : '没有找到摘句'}</strong>
+            <p>{scope==='workspace'
+              ? `全局共有 ${items.length} 条摘句（含其他工作区和未归属），切换到「全局」可查看。`
+              : '切换到其他范围看看。'}</p>
           </div>:<>
             <div className="loom-quote-quote-float-filters">
               <label className="loom-quote-quote-float-search"><Search size={16} aria-hidden/>
@@ -486,7 +554,9 @@ export function QuoteFloat({reflection}:{reflection:{use:()=>ReflectionRequest|u
                     </button>}
                     {item.reflection&&<div className="loom-quote-reflection-note"><strong>我的感悟</strong>{item.reflection}</div>}
                     <div className="loom-quote-quote-float-info">
-                      <span className="loom-quote-quote-float-source"><time dateTime={item.createdAt} title={new Date(item.createdAt).toLocaleString('zh-CN')}>{stamp(item.createdAt)}</time>{item.sessionTitle?<> · {item.sessionTitle}</>:!item.sessionId?<> · 手动记录</>:null}</span>
+                      <span className="loom-quote-quote-float-source"><time dateTime={item.createdAt} title={new Date(item.createdAt).toLocaleString('zh-CN')}>{stamp(item.createdAt)}</time>
+                        {scope==='global'?<> · <span className="loom-quote-quote-float-workspace" title={item.workspaceTitle||'未归属工作区'}>{item.workspaceTitle||'未归属工作区'}</span></>:null}
+                        {item.sessionTitle?<> · {item.sessionTitle}</>:!item.sessionId?<> · 手动记录</>:null}</span>
                       <button type="button" className={'loom-quote-quote-float-btn loom-quote-quote-float-star'+(item.importance?' is-favorite':'')}
                         aria-label={item.importance?'取消收藏':'收藏'} aria-pressed={!!item.importance}
                         title={item.importance?'取消收藏':'收藏（视为重要摘句）'} disabled={importanceBusy===item.id}

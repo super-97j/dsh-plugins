@@ -4,7 +4,7 @@
 
 | 插件 | 用途 |
 | --- | --- |
-| [dsh-loom-quote](packages/loom-quote) | 摘句：划选对话文字，写感悟、加图片、收藏、搜索，原文划线与气泡。 |
+| [dsh-loom-quote](packages/loom-quote) | 摘句：划选对话文字，写感悟、加图片、收藏、搜索，原文划线与气泡；摘句与感悟可按工作区隔离（本工作区 / 全局）。 |
 | [dsh-glossary](packages/glossary) | 词典：记录行业术语和名称，每条带说明、别名与补充，按分类整理在悬浮词典窗里；在对话里圈选文字后，助手自动挑出候选术语，你改好、勾选并确认后才入库。 |
 | [dsh-turn-headings](packages/turn-headings) | 本轮目录：把当前这一轮回复的 Markdown 标题做成浮动目录，点击跳转，滚动高亮。 |
 | [dsh-channel-manager](packages/channel-manager) | 渠道管家：左侧渠道列表 + 右侧全部渠道卡片，查看余额 / 额度与今日用量，测速、设默认模型、增删改渠道，支持自定义排序。 |

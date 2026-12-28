@@ -10,7 +10,7 @@ const matches = (query, fields) => {
 export function searchQuotes(quotes, query) {
   return quotes
     .filter(quote => matches(query, [
-      quote.text, quote.reflection, quote.sessionTitle, quote.image?.name, importanceWords(quote.importance),
+      quote.text, quote.reflection, quote.workspaceTitle, quote.sessionTitle, quote.image?.name, importanceWords(quote.importance),
     ]))
     .slice(0, 12)
     .map(quote => {
@@ -20,6 +20,7 @@ export function searchQuotes(quotes, query) {
         text: clip(text, 400),
         ...(reflection ? { reflection: clip(reflection, 1000) } : {}),
         ...(quote.image ? { image: true } : {}),
+        ...(quote.workspaceTitle ? { workspaceTitle: quote.workspaceTitle } : {}),
         ...(quote.sessionTitle ? { sessionTitle: quote.sessionTitle } : {}),
         ...(quote.importance ? { importance: quote.importance } : {}),
         createdAt: quote.createdAt,
@@ -32,7 +33,7 @@ export function searchQuotes(quotes, query) {
 export function searchReflections(reflections, query) {
   return reflections
     .filter(entry => matches(query, [
-      entry.text, entry.reflection, entry.sessionTitle, importanceWords(entry.importance),
+      entry.text, entry.reflection, entry.workspaceTitle, entry.sessionTitle, importanceWords(entry.importance),
     ]))
     .slice(0, 12)
     .map(entry => {
@@ -42,6 +43,7 @@ export function searchReflections(reflections, query) {
         text: clip(text, 400),
         reflection: clip(reflection, 1000),
         reflectedAt: entry.reflectedAt,
+        ...(entry.workspaceTitle ? { workspaceTitle: entry.workspaceTitle } : {}),
         ...(entry.sessionTitle ? { sessionTitle: entry.sessionTitle } : {}),
         ...(entry.importance ? { importance: entry.importance } : {}),
         ...(text.length > 400 || reflection.length > 1000 ? { truncated: true } : {}),

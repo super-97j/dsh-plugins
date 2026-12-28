@@ -73,6 +73,38 @@
   font-size: 14px; line-height: 22px; font-weight: 600; letter-spacing: 0; color: var(--qf-ink);
 }
 .loom-quote-quote-float-head > .loom-quote-quote-float-btn { width: 28px; padding: 0; flex: none; }
+.loom-quote-quote-float-scope {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  flex: none; margin: 10px 16px 0; min-width: 0;
+}
+.loom-quote-quote-float-scope-tabs {
+  display: inline-flex; align-items: center; gap: 2px; flex: none; padding: 2px;
+  border: .5px solid var(--qf-line-strong); border-radius: var(--dsw-radius-md, 12px);
+  background: var(--qf-bg);
+}
+.loom-quote-quote-float-scope-tab {
+  appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  border: 0; margin: 0; padding: 0 9px; height: 28px; border-radius: var(--dsw-radius-sm, 8px);
+  background: transparent; color: var(--qf-muted); font: inherit; font-size: 12px; line-height: 18px;
+  white-space: nowrap; cursor: pointer; transition: background-color .12s ease, color .12s ease;
+}
+.loom-quote-quote-float-scope-tab svg { flex: none; }
+.loom-quote-quote-float-scope-tab:hover:not(:disabled):not(.is-active) { background: var(--qf-hover); color: var(--qf-ink); }
+.loom-quote-quote-float-scope-tab.is-active {
+  background: var(--qf-surface); color: var(--qf-ink); font-weight: 600;
+  box-shadow: 0 0 0 .5px var(--qf-line-strong), 0 1px 2px color-mix(in srgb, var(--qf-ink) 8%, transparent);
+}
+.loom-quote-quote-float-scope-tab:disabled { opacity: .55; cursor: default; }
+.loom-quote-quote-float-scope-tab:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-alias-state-business-primary, var(--qf-accent)); outline-offset: 1px;
+}
+.loom-quote-quote-float-scope-where {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--qf-muted); font-size: 12px; line-height: 18px; text-align: right;
+}
+.loom-quote-quote-float-scope-hint {
+  margin: 5px 16px 0; color: var(--qf-tertiary); font-size: 12px; line-height: 18px;
+}
 .loom-quote-quote-float-btn {
   appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
   border: 0; margin: 0; background: transparent; color: var(--qf-muted); font: inherit;
@@ -297,6 +329,7 @@
 }
 .loom-quote-quote-float-info { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 28px; }
 .loom-quote-quote-float-source { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--qf-tertiary); font-size: 12px; line-height: 18px; }
+.loom-quote-quote-float-workspace { color: var(--qf-muted); }
 .loom-quote-quote-float-star { flex: none; width: 28px; padding: 0; color: var(--qf-tertiary); }
 .loom-quote-quote-float-star:hover:not(:disabled), .loom-quote-quote-float-star.is-favorite,
 .loom-quote-quote-float-star.is-favorite:hover:not(:disabled) { color: #e6a23c; }
