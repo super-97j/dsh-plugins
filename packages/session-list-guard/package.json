@@ -1,0 +1,53 @@
+{
+  "name": "dsh-session-list-guard",
+  "version": "0.1.0",
+  "description": "Keeps DSH's session list and current-session access selector synchronized on startup and when returning to the app, without modifying or deleting session data.",
+  "license": "MIT",
+  "author": "super-97j",
+  "type": "module",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "session-list",
+    "sidebar",
+    "recovery"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/super-97j/dsh-plugins.git",
+    "directory": "packages/session-list-guard"
+  },
+  "homepage": "https://github.com/super-97j/dsh-plugins/tree/main/packages/session-list-guard#readme",
+  "bugs": {
+    "url": "https://github.com/super-97j/dsh-plugins/issues"
+  },
+  "engines": {
+    "dsh": "^0.4.0-alpha.1"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  }
+}

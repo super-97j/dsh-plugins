@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session and access control guard",
+    "description": "Keeps conversation history and the access-mode selector visible after DSH starts or regains focus. If a workspace contains sessions missing from the interface list, it refreshes the session list; if the current Session lacks its permission projection so the access mode and Auto review selector disappears, it refreshes that Session's projections. Retries are bounded and it never deletes sessions, changes workspace order, or edits permission settings."
+  }
+}

@@ -1,0 +1,4 @@
+# dsh-session-list-guard: host row is a no-op; the client half repairs list sync.
+- insert:
+    - id: session-list-guard
+      name: 'dsh-session-list-guard'
