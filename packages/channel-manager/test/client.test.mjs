@@ -289,10 +289,12 @@ test('planFooterSummary exposes current-cycle usage, payback and header totals f
   const shareSum = summary.rows.reduce((total, row) => total + row.share, 0)
   assert.ok(Math.abs(shareSum - 100) < 1e-9)
 
-  // No recorded plans → nothing to show.
+  // No recorded plans → every channel is still listed with today's price only.
   const empty = plugin.planFooterSummary({}, usage)
-  assert.equal(empty.rows.length, 0)
   assert.equal(empty.total, 0)
+  assert.equal(empty.today, 35)
+  assert.deepEqual(empty.rows.map(row => row.provider), ['alpha', 'beta', 'gamma', 'delta'])
+  assert.ok(empty.rows.every(row => row.payback === null && row.share === null && row.planned === false))
 
   // A zero cycle total has no meaningful share.
   const zero = plugin.planFooterSummary(
@@ -310,6 +312,82 @@ test('planFooterSummary exposes current-cycle usage, payback and header totals f
   // The totals do not depend on the display order.
   assert.equal(fullOrder.used, summary.used)
   assert.equal(fullOrder.today, summary.today)
+})
+
+test('planFooterSummary lists every channel with today\'s price, including DeepSeek account and DeepSeek API without plans', async () => {
+  let captured
+  globalThis.window = { __ModuleLoader__: { load(entry) { captured = entry } } }
+  await import('../client.js?test=' + Date.now())
+  const React = {
+    createElement() {}, Fragment: Symbol('Fragment'),
+    useState() {}, useEffect() {}, useMemo() {}, useCallback() {}, useRef() {},
+  }
+  const plugin = captured.factory(() => React)
+  const usage = {
+    day: '2026-12-29', currency: 'CNY', symbol: '¥', rates: { USD: 1, CNY: 6.7038 },
+    byProvider: {
+      nexus: { cost: 12.5 },
+      'deepseek-account': { cost: 1.25 },
+      'deepseek-official': { cost: 0.75 },
+      'legacy-provider': { cost: 0.5 },
+    },
+    month: { byProvider: { nexus: { cost: 30 } } },
+    cycle: { nexus: { from: '2026-12-10', next: '2027-01-10', cost: 100 } },
+  }
+  const plans = {
+    nexus: {
+      tier: 'Pro', fee: 50, currency: 'CNY', allowance: 100,
+      allowanceCurrency: 'CNY', startedAt: '2026-12-10',
+    },
+  }
+  const names = {
+    nexus: 'Nexus (Fireworks)',
+    ollama: 'Ollama Cloud',
+    'deepseek-account': 'DeepSeek 账号',
+    'deepseek-official': 'DeepSeek API',
+  }
+  const order = ['nexus', 'ollama', 'deepseek-account', 'deepseek-official']
+  const summary = plugin.planFooterSummary(plans, usage, names, order)
+  assert.deepEqual(summary.rows.map(row => row.provider),
+    ['nexus', 'ollama', 'deepseek-account', 'deepseek-official', 'legacy-provider'])
+
+  const nexus = summary.rows.find(row => row.provider === 'nexus')
+  assert.equal(nexus.name, 'Nexus (Fireworks)')
+  assert.equal(nexus.amount, 12.5)
+  assert.equal(nexus.planned, true)
+  assert.notEqual(nexus.payback, null)
+  assert.equal(nexus.share, 100)
+
+  // DeepSeek account and DeepSeek API appear even without a recorded plan.
+  const account = summary.rows.find(row => row.provider === 'deepseek-account')
+  assert.equal(account.name, 'DeepSeek 账号')
+  assert.equal(account.amount, 1.25)
+  assert.equal(account.payback, null)
+  assert.equal(account.share, null)
+  assert.equal(account.planned, false)
+
+  const api = summary.rows.find(row => row.provider === 'deepseek-official')
+  assert.equal(api.name, 'DeepSeek API')
+  assert.equal(api.amount, 0.75)
+  assert.equal(api.payback, null)
+  assert.equal(api.share, null)
+
+  // A known channel with no usage today is still listed at ¥0.
+  const idle = summary.rows.find(row => row.provider === 'ollama')
+  assert.equal(idle.amount, 0)
+  assert.equal(idle.payback, null)
+
+  // A provider only present in today's usage falls back to its provider id.
+  const legacy = summary.rows.find(row => row.provider === 'legacy-provider')
+  assert.equal(legacy.name, 'legacy-provider')
+  assert.equal(legacy.amount, 0.5)
+
+  // Header total covers every channel; cycle totals stay plan-only.
+  assert.equal(summary.today, 15)
+  assert.equal(summary.used, 100)
+  assert.equal(summary.paid, 50)
+  assert.equal(summary.done, 1)
+  assert.equal(summary.total, 1)
 })
 
 test('formatCostCny and formatTokenCount keep per-turn costs readable', async () => {

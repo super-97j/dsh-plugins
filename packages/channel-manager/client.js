@@ -2273,9 +2273,11 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Data behind the sidebar footer card: for every recorded plan its
-     * today's list price plus the current billing-cycle (or calendar-month)
-     * list price and payback, together with the card's header totals.
+     * Data behind the sidebar footer card: every channel's today's list price,
+     * plus the current billing-cycle (or calendar-month) list price and payback
+     * for channels that recorded a membership plan, together with the card's
+     * header totals. Channels without a plan (DeepSeek account / DeepSeek API,
+     * one-off API routes, …) are listed too, showing their today's price only.
      */
     function planFooterSummary(plans, usage, names = {}, order = []) {
       const rows = []
@@ -2284,15 +2286,42 @@ window.__ModuleLoader__.load({
       let paid = 0
       let done = 0
       const rank = new Map((Array.isArray(order) ? order : []).map((id, index) => [id, index]))
-      const entries = Object.entries(plans || {})
-      for (const [provider, plan] of entries) {
-        const payback = planPayback(provider, plan, usage)
-        used += payback.used
-        paid += payback.paid
-        if (payback.done) done += 1
-        const amount = Number(usage?.byProvider?.[provider]?.cost) || 0
+      const planEntries = plans !== null && typeof plans === 'object' && !Array.isArray(plans) ? plans : {}
+      const providerNames = names !== null && typeof names === 'object' && !Array.isArray(names) ? names : {}
+      const byProvider = usage?.byProvider !== null && typeof usage?.byProvider === 'object'
+        ? usage.byProvider
+        : {}
+      // Every known channel: the channel manager's ordered channels first,
+      // then any extra names / usage rows / legacy plans not present there.
+      const providers = []
+      const seen = new Set()
+      const add = (id) => {
+        if (typeof id !== 'string' || id === '' || seen.has(id)) return
+        seen.add(id)
+        providers.push(id)
+      }
+      for (const id of Array.isArray(order) ? order : []) add(id)
+      for (const id of Object.keys(providerNames)) add(id)
+      for (const id of Object.keys(byProvider)) add(id)
+      for (const id of Object.keys(planEntries)) add(id)
+      for (const provider of providers) {
+        const plan = planEntries[provider]
+        const planned = plan !== null && plan !== undefined && typeof plan === 'object'
+        const payback = planned ? planPayback(provider, plan, usage) : null
+        if (payback !== null) {
+          used += payback.used
+          paid += payback.paid
+          if (payback.done) done += 1
+        }
+        const amount = Number(byProvider[provider]?.cost) || 0
         today += amount
-        rows.push({ provider, name: names[provider] || provider, amount, payback })
+        rows.push({
+          provider,
+          name: providerNames[provider] || provider,
+          amount,
+          payback,
+          planned,
+        })
       }
       // Follow the channel manager's own channel order; providers missing
       // from it keep their original order at the end.
@@ -2301,11 +2330,11 @@ window.__ModuleLoader__.load({
         const rb = rank.has(b.provider) ? rank.get(b.provider) : Number.MAX_SAFE_INTEGER
         return ra - rb
       })
-      // Each row's share of the card's cycle total, so the shares add up to 100%.
+      // Each planned row's share of the card's cycle total, so the shares add up to 100%.
       for (const row of rows) {
-        row.share = used > 0 ? (row.payback.used / used) * 100 : null
+        row.share = row.payback !== null && used > 0 ? (row.payback.used / used) * 100 : null
       }
-      return { rows, today, used, paid, done, total: entries.length }
+      return { rows, today, used, paid, done, total: Object.keys(planEntries).length }
     }
 
     /* ------------------------------------------------------------------ *
@@ -3485,36 +3514,46 @@ window.__ModuleLoader__.load({
           h('span', { className: 'chm-today-title' }, translate('planTodayTitle')),
           h('span', { className: 'chm-today-total' }, totalText),
         ),
-        h('div', { className: 'chm-today-summary' },
-          h('span', null, translate('planFooterSummary', {
-            used: money(summary.used), fee: feeMoney(summary.paid),
-          })),
-        ),
+        summary.total > 0
+          ? h('div', { className: 'chm-today-summary' },
+              h('span', null, translate('planFooterSummary', {
+                used: money(summary.used), fee: feeMoney(summary.paid),
+              })),
+            )
+          : null,
         h('div', { className: 'chm-today-rows' },
           summary.rows.map(row => {
             const payback = row.payback
-            const plan = plans[row.provider] || {}
-            const cycleText = translate('planFooterCycle', { used: money(payback.used), fee: feeMoney(payback.paid) })
-            const allowanceText = planAllowanceText(plan, usage?.rates?.CNY)
-            const detail = [
-              translate('planCycleLine', {
-                from: payback.cycleFrom, next: payback.cycleNext,
-                used: money(payback.used), paid: money(payback.paid),
-              }),
-            ]
-            if (payback.basis === 'since') {
-              detail.push(translate('planCumulativeLine', {
-                used: money(payback.cumulative), paid: money(payback.paidAll), months: payback.months,
-              }))
-            }
-            const shareText = typeof row.share === 'number' && Number.isFinite(row.share) ? formatPercent(row.share) : ''
+            const plan = payback !== null ? (plans[row.provider] || {}) : {}
+            const shareText = payback !== null && typeof row.share === 'number' && Number.isFinite(row.share)
+              ? formatPercent(row.share)
+              : ''
             const title = [
               row.name,
               ...(shareText ? [translate('planFooterShare', { percent: shareText })] : []),
               translate('planSummaryToday', { amount: money(row.amount) }),
-              ...detail,
-            ].join('\n')
-            return h('div', { key: row.provider, className: 'chm-today-row', title },
+            ]
+            let cycleNode = null
+            if (payback !== null) {
+              const cycleText = translate('planFooterCycle', { used: money(payback.used), fee: feeMoney(payback.paid) })
+              const allowanceText = planAllowanceText(plan, usage?.rates?.CNY)
+              title.push(translate('planCycleLine', {
+                from: payback.cycleFrom, next: payback.cycleNext,
+                used: money(payback.used), paid: money(payback.paid),
+              }))
+              if (payback.basis === 'since') {
+                title.push(translate('planCumulativeLine', {
+                  used: money(payback.cumulative), paid: money(payback.paidAll), months: payback.months,
+                }))
+              }
+              cycleNode = h('span', { className: 'chm-today-cycle' },
+                cycleText,
+                allowanceText
+                  ? translate('planAllowanceSuffix', { amount: allowanceText })
+                  : ` · ${translate('planFooterAllowanceUnset')}`,
+              )
+            }
+            return h('div', { key: row.provider, className: 'chm-today-row', title: title.join('\n') },
               h('span', { className: 'chm-today-name' },
                 h('span', { className: 'chm-today-name-text' }, row.name),
                 shareText ? h('span', { className: 'chm-today-share' }, shareText) : null,
@@ -3526,12 +3565,7 @@ window.__ModuleLoader__.load({
                 ) : null,
               ),
               h('span', { className: 'chm-today-amount' }, money(row.amount)),
-              h('span', { className: 'chm-today-cycle' },
-                cycleText,
-                allowanceText
-                  ? translate('planAllowanceSuffix', { amount: allowanceText })
-                  : ` · ${translate('planFooterAllowanceUnset')}`,
-              ),
+              cycleNode,
             )
           }),
         ),
