@@ -573,11 +573,33 @@ window.__ModuleLoader__.load({
 
     /**
      * The open step from the Chat snapshot's Turn location (turn.steps carries
-     * the step/start events). Used when the Host projection does not carry
-     * `openStep` yet — e.g. a hot-reloaded client against an older Host.
+     * the step/start events). Used only when the Host projection does not
+     * carry `openStep` at all — e.g. a hot-reloaded client against an older
+     * Host. A step that already owns an Assistant or Tool node is past the
+     * first-token wait (or is executing a tool), so it is never reported as
+     * waiting: its step/start can be many seconds old by then.
      */
     function openStepFromSnapshot(snapshot) {
       if (snapshot === null || typeof snapshot !== 'object') return null
+      const answered = new Set()
+      visitChatNodes(snapshot, node => {
+        if (node === null || typeof node !== 'object') return
+        if (node.kind === 'assistant-step') {
+          const data = node.data
+          if (data !== null && typeof data === 'object'
+            && typeof data.turn === 'number' && typeof data.step === 'number') {
+            answered.add(String(data.turn) + ':' + String(data.step))
+          }
+          return
+        }
+        if (node.kind === 'tool-call') {
+          const root = node.data !== null && typeof node.data === 'object' ? node.data.root : null
+          if (root !== null && root !== undefined && typeof root === 'object'
+            && typeof root.turn === 'number' && typeof root.step === 'number') {
+            answered.add(String(root.turn) + ':' + String(root.step))
+          }
+        }
+      })
       let best = null
       visitChatNodes(snapshot, node => {
         if (node === null || typeof node !== 'object') return
@@ -591,6 +613,7 @@ window.__ModuleLoader__.load({
         const step = steps.length > 0 ? steps[steps.length - 1] : null
         if (step === null || typeof step !== 'object' || step.status !== 'open') return
         if (typeof step.step !== 'number' || !Number.isFinite(step.step)) return
+        if (answered.has(String(turn.turn) + ':' + String(step.step))) return
         const start = step.start
         if (start === null || typeof start !== 'object') return
         const startTime = start.time
@@ -607,10 +630,17 @@ window.__ModuleLoader__.load({
      * records (request sent) to now, while the Chat snapshot still has no
      * token for that step. Once the first token arrives `readStreamingStep`
      * resolves the step and the ordinary live speed chip takes over.
+     *
+     * The Host projection's `openStep` is authoritative whenever the view
+     * carries the field: an explicit `null` means no request is waiting for
+     * its first token (for example while a tool call runs between steps).
+     * Only a view from an older Host that lacks the field entirely falls back
+     * to the Chat snapshot's open step.
      */
     function readWaitingTtft(snapshot, view, now) {
-      let open = view !== null && view !== undefined && typeof view === 'object' ? view.openStep : undefined
-      if (open === null || open === undefined || typeof open !== 'object') open = openStepFromSnapshot(snapshot)
+      const hasHostOpenStep = view !== null && view !== undefined
+        && typeof view === 'object' && Object.prototype.hasOwnProperty.call(view, 'openStep')
+      const open = hasHostOpenStep ? view.openStep : openStepFromSnapshot(snapshot)
       if (open === null || open === undefined || typeof open !== 'object') return null
       if (typeof open.turn !== 'number' || !Number.isFinite(open.turn)
         || typeof open.step !== 'number' || !Number.isFinite(open.step)

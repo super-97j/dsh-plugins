@@ -423,6 +423,109 @@ test('the waiting TTFT can come from the snapshot turn location without the Host
   assert.equal(plugin.readWaitingTtft(withToken, openView, 13500), null)
 })
 
+test('an explicit Host openStep null never falls back to a stale snapshot step', () => {
+  // The step from the turn location is still open only because tool execution
+  // happens before its step/end; the Host already settled its assistant message.
+  const turnNode = {
+    kind: 'turn-process',
+    data: {},
+    location: {
+      kind: 'turn',
+      turn: {
+        turn: 2,
+        status: 'open',
+        start: { time: 12000 },
+        steps: [{ turn: 2, step: 4, start: { type: 'step/start', time: 12000 }, status: 'open' }],
+      },
+    },
+  }
+  const snapshot = snapshotFromNodes([turnNode])
+  const noWaitView = { turns: openView.turns, openStep: null }
+  assert.equal(plugin.readWaitingTtft(snapshot, noWaitView, 19500), null)
+  const { doc, rows } = makeWaitDom()
+  plugin.syncWaitingTtft(doc, snapshot, noWaitView, translate(localeDicts.zh), 19500)
+  assert.equal(rows.length, 0)
+})
+
+test('the snapshot fallback skips a step that already owns assistant or tool nodes', () => {
+  const turnNode = {
+    kind: 'turn-process',
+    data: {},
+    location: {
+      kind: 'turn',
+      turn: {
+        turn: 2,
+        status: 'open',
+        start: { time: 10000 },
+        steps: [
+          { turn: 2, step: 3, start: { type: 'step/start', time: 10500 }, end: { type: 'step/end', time: 11500 }, status: 'closed' },
+          { turn: 2, step: 4, start: { type: 'step/start', time: 12000 }, status: 'open' },
+        ],
+      },
+    },
+  }
+  // A settled assistant node for the same open step (tool execution gap).
+  const settledAssistant = {
+    kind: 'assistant-step',
+    data: { status: 'settled', turn: 2, step: 4, time: 13500, blocks: [{ kind: 'reasoning', text: '嗯' }] },
+    location: turnNode.location,
+  }
+  assert.equal(plugin.readWaitingTtft(snapshotFromNodes([turnNode, settledAssistant]), openView, 19500), null)
+  // A tool node belonging to that step.
+  const toolNode = {
+    kind: 'tool-call',
+    data: { root: { turn: 2, step: 4, phase: 'start', time: 13500 } },
+    location: turnNode.location,
+  }
+  assert.equal(plugin.readWaitingTtft(snapshotFromNodes([turnNode, toolNode]), openView, 19500), null)
+  // Assistant output from an earlier step must not hide the current waiting step.
+  const previousAssistant = {
+    kind: 'assistant-step',
+    data: { status: 'settled', turn: 2, step: 3, time: 11500, blocks: [] },
+    location: turnNode.location,
+  }
+  assert.deepEqual(plugin.readWaitingTtft(snapshotFromNodes([turnNode, previousAssistant]), openView, 13500), {
+    turn: 2, step: 4, startTime: 12000, elapsedMs: 1500,
+  })
+})
+
+test('the waiting stopwatch restarts only for a genuinely new request and the think row shows the actual TTFT', () => {
+  const settledTurn = {
+    kind: 'turn-process',
+    data: {},
+    location: {
+      kind: 'turn',
+      turn: {
+        turn: 2,
+        status: 'open',
+        start: { time: 10000 },
+        steps: [{ turn: 2, step: 4, start: { type: 'step/start', time: 10000 }, status: 'open' }],
+      },
+    },
+  }
+  const settledAssistant = {
+    kind: 'assistant-step',
+    data: { status: 'settled', turn: 2, step: 4, time: 18000, blocks: [{ kind: 'reasoning', text: '嗯' }] },
+    location: settledTurn.location,
+  }
+  const toolGapSnapshot = snapshotFromNodes([settledTurn, settledAssistant])
+  // Host says no request is in flight while tools run: no misleading 7-8s stopwatch.
+  assert.equal(plugin.readWaitingTtft(toolGapSnapshot, { turns: openView.turns, openStep: null }, 20500), null)
+
+  // The next step starts at 20000; its own wait is what the stopwatch shows.
+  const nextView = { turns: openView.turns, openStep: { turn: 2, step: 5, startTime: 20000, firstTokenTime: null } }
+  const noTokens = snapshotFromNodes([{ kind: 'user', data: {} }])
+  assert.deepEqual(plugin.readWaitingTtft(noTokens, nextView, 20400), {
+    turn: 2, step: 5, startTime: 20000, elapsedMs: 400,
+  })
+  // First token at 22500: the stopwatch leaves and the think row reports 2.50s, not 0.
+  const streaming = snapshotFromNodes([
+    runningAssistant({ turn: 2, step: 5, time: 22500, stepStartTime: 20000, blocks: [{ kind: 'reasoning', text: '嗯' }] }),
+  ])
+  assert.equal(plugin.readWaitingTtft(streaming, nextView, 22600), null)
+  assert.equal(plugin.ttftOfAssistantNode(streaming.nodes.get('n0'), { turns: {} }), 2500)
+})
+
 function makeWaitDom() {
   const rows = []
   const content = {}
