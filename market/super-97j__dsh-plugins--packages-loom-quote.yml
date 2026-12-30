@@ -1,5 +1,5 @@
 url: https://github.com/super-97j/dsh-plugins/tree/main/packages/loom-quote
-name: super-97j/dsh-plugins#loom-quote
+name: super-97j/dsh-plugins#quote
 category: memory
 description:
   en: 'Saves selected conversation passages to a floating quotes window, with reflections, images, favorites, search, and in-place highlights.'
