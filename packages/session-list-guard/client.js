@@ -45,22 +45,230 @@ window.__ModuleLoader__.load({
       return [...missing]
     }
 
+    /** Ready main-view Session ids: the sessions whose composer is on screen. */
+    function mainViewSessionIds(sessionsSnapshot) {
+      if (sessionsSnapshot === null || sessionsSnapshot === undefined
+        || sessionsSnapshot.phase !== 'ready') return []
+      const rows = sessionsSnapshot.byId ?? {}
+      const ids = []
+      for (const [id, row] of Object.entries(rows)) {
+        if (row !== null && row !== undefined && (row.retainedBy?.mainView ?? 0) > 0) {
+          ids.push(row.id ?? id)
+        }
+      }
+      return ids
+    }
+
     /**
      * Return currently viewed Session ids whose permission projection is still
      * absent. The composer hides its entire access selector in that state.
      */
     function missingPermissionProjectionIds(sessionsSnapshot) {
-      if (sessionsSnapshot === null || sessionsSnapshot === undefined
-        || sessionsSnapshot.phase !== 'ready') return []
-      const rows = sessionsSnapshot.byId ?? {}
-      const mainViewIds = new Set()
-      for (const [id, row] of Object.entries(rows)) {
-        if (row !== null && row !== undefined && (row.retainedBy?.mainView ?? 0) > 0) {
-          mainViewIds.add(row.id ?? id)
+      const projections = sessionsSnapshot?.projectionsBySession ?? {}
+      return mainViewSessionIds(sessionsSnapshot)
+        .filter(id => projections[id]?.values?.permissions === undefined)
+    }
+
+    /**
+     * Read one Session's exact projections over the public Remote and land a
+     * missing `permissions` value on the Session's projection store.
+     *
+     * DSH 0.4.1's `sessions.refreshProjections(id)` returns early once that
+     * Session's projection load is `ready`, so a value that never arrived in a
+     * baseline stays absent. `remote.session.projections` is the same read the
+     * refresh performs, and `store.apply` is the store method a baseline frame
+     * uses. Both are feature-detected so a reshaped client skips the fallback.
+     */
+    function createPermissionProjectionFetcher(options) {
+      const { sessions, remote } = options
+      return async function fetchPermissionProjection(sessionId) {
+        const api = remote !== null && remote !== undefined ? remote.session : undefined
+        if (api === null || api === undefined || typeof api.projections !== 'function') return false
+        let result
+        try {
+          result = await api.projections({ sessionId })
+        } catch (_error) {
+          return false
+        }
+        const value = result !== null && result !== undefined && result.ok === true ? result.value : null
+        if (value === null || value === undefined || value.kind !== 'sequenced') return false
+        const values = value.values
+        if (values === null || values === undefined || typeof values !== 'object') return false
+        if (values.permissions === undefined) return false
+        const binding = typeof sessions.binding === 'function' ? sessions.binding(sessionId) : undefined
+        const store = binding?.session?.projections
+        if (store === null || store === undefined || typeof store.apply !== 'function') return false
+        try {
+          store.apply('permissions', values.permissions, value.asOfSeq)
+        } catch (_error) {
+          return false
+        }
+        return true
+      }
+    }
+
+    /**
+     * The permission-catalog store the composer's access selector reads.
+     *
+     * DSH keeps it inside its permission-presets UI plugin; the only handle
+     * from outside is that slot registration's inject factory, which returns
+     * the same `permissionCatalog` observable the component consumes. Returns
+     * null when that UI is absent or shaped differently.
+     */
+    function permissionCatalogStore(ctx, sessionId) {
+      try {
+        const slots = ctx.reflect?.get?.('slots') ?? ctx.slots
+        if (slots === null || slots === undefined || typeof slots.entries !== 'function') return null
+        const entries = slots.entries('conversation.input.permission')
+        if (!Array.isArray(entries)) return null
+        for (const entry of entries) {
+          if (entry === null || entry === undefined) continue
+          if (entry.module !== '@deepseek-ai/dsh-client-ui-permission-presets') continue
+          if (typeof entry.inject !== 'function') continue
+          const store = entry.inject(sessionId)?.hooks?.permissionCatalog
+          if (store !== null && store !== undefined
+            && typeof store.getSnapshot === 'function' && typeof store.set === 'function') return store
+        }
+      } catch (_error) {
+        return null
+      }
+      return null
+    }
+
+    /**
+     * Re-fill the composer's permission catalog when DSH left it empty.
+     *
+     * The selector renders only while this store carries a complete catalog.
+     * After DSH 0.4.1 a startup read can be lost (its result is fenced by the
+     * connection generation and nothing retries it), leaving the store at
+     * `value: null` while the Host still answers `permissionPresets.catalog`.
+     * Fetch it through the public Remote and publish it on the same store the
+     * directory publishes to. Bounded retries match the projection repair.
+     */
+    function createPermissionCatalogRepairController(options) {
+      const {
+        sessions,
+        ctx,
+        remote,
+        logger = console,
+        retryDelaysMs = RETRY_DELAYS_MS,
+        setTimer = (fn, ms) => setTimeout(fn, ms),
+        clearTimer = (id) => clearTimeout(id),
+      } = options
+      let disposed = false
+      let timer = null
+      let repairing = null
+      let retryCount = 0
+      let lastKey = ''
+      let exhausted = false
+
+      const currentKey = () => mainViewSessionIds(sessions.list.getSnapshot())[0] ?? ''
+      const needsRepair = () => {
+        const key = currentKey()
+        if (key === '') return false
+        const store = permissionCatalogStore(ctx, key)
+        if (store === null) return false
+        const snapshot = store.getSnapshot()
+        return snapshot === null || snapshot === undefined
+          || snapshot.value === null || snapshot.value === undefined
+      }
+      const clearPending = () => {
+        if (timer !== null) {
+          clearTimer(timer)
+          timer = null
         }
       }
-      const projections = sessionsSnapshot.projectionsBySession ?? {}
-      return [...mainViewIds].filter(id => projections[id]?.values?.permissions === undefined)
+      const reset = () => {
+        clearPending()
+        retryCount = 0
+        lastKey = ''
+        exhausted = false
+      }
+      const schedule = (delay) => {
+        if (disposed || timer !== null || repairing !== null) return
+        timer = setTimer(() => {
+          timer = null
+          void repair()
+        }, delay)
+      }
+
+      function repair() {
+        if (disposed) return Promise.resolve()
+        if (repairing !== null) return repairing
+        if (!needsRepair()) {
+          reset()
+          return Promise.resolve()
+        }
+        const key = currentKey()
+        repairing = (async () => {
+          try {
+            const api = remote !== null && remote !== undefined ? remote : undefined
+            if (api !== undefined && typeof api.catalog === 'function') {
+              const result = await api.catalog()
+              if (result !== null && result !== undefined && result.ok === true
+                && result.value !== null && result.value !== undefined) {
+                const store = permissionCatalogStore(ctx, key)
+                if (store !== null) store.set({ value: result.value })
+              }
+            }
+          } catch (error) {
+            logger.warn(`${LOG_PREFIX} permission catalog refresh failed`, error)
+          } finally {
+            repairing = null
+            if (disposed) return
+            if (!needsRepair()) {
+              retryCount = 0
+              lastKey = ''
+              exhausted = false
+              return
+            }
+            if (key !== lastKey) {
+              lastKey = key
+              retryCount = 0
+              exhausted = false
+            }
+            if (retryCount < retryDelaysMs.length) {
+              const delay = retryDelaysMs[retryCount]
+              retryCount += 1
+              schedule(delay)
+            } else exhausted = true
+          }
+        })()
+        return repairing
+      }
+
+      function check() {
+        if (disposed) return
+        if (!needsRepair()) {
+          reset()
+          return
+        }
+        const key = currentKey()
+        if (key !== lastKey) {
+          lastKey = key
+          retryCount = 0
+          exhausted = false
+          clearPending()
+        }
+        if (exhausted) return
+        schedule(0)
+      }
+
+      function refreshNow() {
+        if (disposed) return Promise.resolve()
+        clearPending()
+        retryCount = 0
+        exhausted = false
+        lastKey = currentKey()
+        return repair()
+      }
+
+      function dispose() {
+        disposed = true
+        clearPending()
+      }
+
+      return { check, refreshNow, dispose, needsRepair }
     }
 
     /**
@@ -229,6 +437,7 @@ window.__ModuleLoader__.load({
     function createProjectionRepairController(options) {
       const {
         sessions,
+        fetchPermission = null,
         logger = console,
         retryDelaysMs = RETRY_DELAYS_MS,
         setTimer = (fn, ms) => setTimeout(fn, ms),
@@ -273,6 +482,15 @@ window.__ModuleLoader__.load({
         repairing = (async () => {
           try {
             await Promise.allSettled(ids.map(id => sessions.refreshProjections(id)))
+            // DSH 0.4.1 no-ops refreshProjections for a Session whose load is
+            // already 'ready' — read the exact values directly when the
+            // refresh left the permission projection absent.
+            if (typeof fetchPermission === 'function') {
+              const remaining = currentMissing()
+              if (remaining.length > 0) {
+                await Promise.allSettled(remaining.map(id => fetchPermission(id)))
+              }
+            }
           } catch (error) {
             logger.warn(`${LOG_PREFIX} permission projection refresh failed`, error)
           } finally {
@@ -369,6 +587,19 @@ window.__ModuleLoader__.load({
       })
       const projectionRepair = createProjectionRepairController({
         sessions: ctx.sessions,
+        fetchPermission: createPermissionProjectionFetcher({
+          sessions: ctx.sessions,
+          remote: sessionRemoteApi(ctx),
+        }),
+        logger,
+        retryDelaysMs: environment.retryDelaysMs ?? RETRY_DELAYS_MS,
+        setTimer,
+        clearTimer,
+      })
+      const catalogRepair = createPermissionCatalogRepairController({
+        sessions: ctx.sessions,
+        ctx,
+        remote: permissionPresetsRemote(ctx),
         logger,
         retryDelaysMs: environment.retryDelaysMs ?? RETRY_DELAYS_MS,
         setTimer,
@@ -382,23 +613,27 @@ window.__ModuleLoader__.load({
       offs.push(ctx.sessions.list.subscribe(() => {
         controller.check()
         projectionRepair.check()
+        catalogRepair.check()
       }))
       offs.push(ctx.workspaces.list.subscribe(() => { controller.check() }))
       offs.push(ctx.connection.generation.subscribe(() => {
         if (ctx.connection.generation.getSnapshot() !== undefined) {
           void controller.refreshNow()
           void projectionRepair.refreshNow()
+          void catalogRepair.refreshNow()
         }
       }))
 
       const watchdog = setIntervalFn(() => {
         controller.check()
         projectionRepair.check()
+        catalogRepair.check()
       }, environment.watchdogMs ?? WATCHDOG_MS)
       const bootTimers = (environment.bootRefreshMs ?? BOOT_REFRESH_MS).map(ms => setTimer(() => {
         if (!disposed) {
           void controller.refreshNow()
           void projectionRepair.refreshNow()
+          void catalogRepair.refreshNow()
         }
       }, ms))
       const onAttention = () => {
@@ -407,12 +642,14 @@ window.__ModuleLoader__.load({
         const time = now()
         if (time - lastFocusRefresh < FOCUS_THROTTLE_MS) return
         lastFocusRefresh = time
-        if (controller.needsRefresh() || projectionRepair.needsRepair()) {
+        if (controller.needsRefresh() || projectionRepair.needsRepair() || catalogRepair.needsRepair()) {
           void controller.refreshNow()
           void projectionRepair.refreshNow()
+          void catalogRepair.refreshNow()
         } else {
           controller.check()
           projectionRepair.check()
+          catalogRepair.check()
         }
       }
       const onVisibility = () => {
@@ -423,9 +660,11 @@ window.__ModuleLoader__.load({
 
       controller.check()
       projectionRepair.check()
+      catalogRepair.check()
       if (ctx.connection.generation.getSnapshot() !== undefined) {
         void controller.refreshNow()
         void projectionRepair.refreshNow()
+        void catalogRepair.refreshNow()
       }
 
       return () => {
@@ -441,17 +680,44 @@ window.__ModuleLoader__.load({
         }
         controller.dispose()
         projectionRepair.dispose()
+        catalogRepair.dispose()
+      }
+    }
+
+    /** The generated permission-presets Remote namespace, when the client has it. */
+    function permissionPresetsRemote(ctx) {
+      try {
+        return ctx.reflect?.get?.('remote:permissionPresets') ?? undefined
+      } catch (_error) {
+        return undefined
+      }
+    }
+
+    /**
+     * Resolve the generated `remote.session` namespace without adding it to
+     * `inject`: the guard must still activate on a client that has no such
+     * namespace, and a missing one just disables the direct-fetch fallback.
+     */
+    function sessionRemoteApi(ctx) {
+      try {
+        return { session: ctx.remote.session }
+      } catch (_error) {
+        return undefined
       }
     }
 
     return {
-      inject: ['sessions', 'workspaces', 'connection'],
+      inject: ['sessions', 'workspaces', 'connection', 'remote', 'remote:session'],
       apply(ctx) {
         ctx.effect(() => installGuard(ctx), 'session-list-guard: sync watchdog')
       },
       // Pure helpers exposed for deterministic unit tests.
       missingSummaryIds,
       missingPermissionProjectionIds,
+      mainViewSessionIds,
+      permissionCatalogStore,
+      createPermissionProjectionFetcher,
+      createPermissionCatalogRepairController,
       createRecoveryController,
       createProjectionRepairController,
       installGuard,

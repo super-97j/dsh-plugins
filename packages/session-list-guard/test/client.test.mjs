@@ -16,6 +16,10 @@ const plugin = loaded.factory(() => {
 const {
   missingSummaryIds,
   missingPermissionProjectionIds,
+  mainViewSessionIds,
+  permissionCatalogStore,
+  createPermissionProjectionFetcher,
+  createPermissionCatalogRepairController,
   createRecoveryController,
   createProjectionRepairController,
   installGuard,
@@ -505,6 +509,162 @@ test('persistent missing permission projection retries boundedly and can be rear
   assert.equal(scheduler.pending, 1)
   controller.dispose()
   assert.equal(scheduler.pending, 0)
+})
+
+test('the permission fetcher reads exact projections and applies the missing value', async () => {
+  const applied = []
+  const calls = []
+  const sessions = {
+    binding: id => (id === 'main'
+      ? { session: { projections: { apply(key, value, seq) { applied.push({ key, value, seq }) } } } }
+      : undefined),
+  }
+  const remote = {
+    session: {
+      async projections(request) {
+        calls.push(request)
+        return { ok: true, value: { kind: 'sequenced', asOfSeq: 42, values: { permissions: { currentValue: 'workspace-write' } } } }
+      },
+    },
+  }
+  const fetchPermission = createPermissionProjectionFetcher({ sessions, remote })
+  assert.equal(await fetchPermission('main'), true)
+  assert.deepEqual(calls, [{ sessionId: 'main' }])
+  assert.deepEqual(applied, [{ key: 'permissions', value: { currentValue: 'workspace-write' }, seq: 42 }])
+
+  // A missing binding, a failed read, or a host without the value writes nothing.
+  assert.equal(await fetchPermission('other'), false)
+  assert.equal(applied.length, 1)
+  const failed = createPermissionProjectionFetcher({
+    sessions,
+    remote: { session: { async projections() { return { ok: false, error: { code: 'gateway/internal' } } } } },
+  })
+  assert.equal(await failed('main'), false)
+  const withoutValue = createPermissionProjectionFetcher({
+    sessions,
+    remote: { session: { async projections() { return { ok: true, value: { kind: 'sequenced', asOfSeq: 7, values: {} } } } } },
+  })
+  assert.equal(await withoutValue('main'), false)
+  assert.equal(applied.length, 1)
+})
+
+test('a ready projection load that refreshProjections cannot reload is repaired by the direct fetch', async () => {
+  const { sessions } = projectionFixture({ ids: ['main'], mainIds: ['main'], permissionById: {} })
+  const scheduler = makeScheduler()
+  // DSH 0.4.1: refreshProjections returns immediately when the load is 'ready'.
+  sessions.refreshProjections = async () => {}
+  let fetched = 0
+  const controller = createProjectionRepairController({
+    sessions,
+    fetchPermission: async (id) => {
+      fetched += 1
+      sessions.setPermission(id, 'workspace-write')
+      return true
+    },
+    setTimer: scheduler.setTimeout,
+    clearTimer: scheduler.clearTimeout,
+  })
+  controller.check()
+  await scheduler.advance(0)
+  assert.equal(fetched, 1)
+  assert.deepEqual(missingPermissionProjectionIds(sessions.list.getSnapshot()), [])
+  controller.dispose()
+})
+
+function catalogFixture() {
+  const store = {
+    value: null,
+    getSnapshot() { return { value: this.value } },
+    set(next) { this.value = next.value },
+  }
+  const ctx = {
+    reflect: {
+      get(name) {
+        if (name !== 'slots') return undefined
+        return {
+          entries(slot) {
+            if (slot !== 'conversation.input.permission') return []
+            return [{
+              module: '@deepseek-ai/dsh-client-ui-permission-presets',
+              inject: () => ({ hooks: { permissionCatalog: store } }),
+            }]
+          },
+        }
+      },
+    },
+  }
+  const sessions = {
+    list: {
+      getSnapshot: () => ({
+        phase: 'ready',
+        ids: ['main'],
+        byId: { main: { id: 'main', retainedBy: { mainView: 1 } } },
+      }),
+    },
+  }
+  return { ctx, sessions, store }
+}
+
+test('permissionCatalogStore resolves the catalog observable through the slot inject factory', () => {
+  const { ctx, store } = catalogFixture()
+  assert.equal(permissionCatalogStore(ctx, 'main'), store)
+  assert.equal(permissionCatalogStore({ reflect: { get: () => undefined } }, 'main'), null)
+  assert.deepEqual(mainViewSessionIds({ phase: 'ready', byId: { main: { id: 'main', retainedBy: { mainView: 1 } } } }), ['main'])
+})
+
+test('an empty permission catalog is re-fetched through the public Remote and published to the store', async () => {
+  const { ctx, sessions, store } = catalogFixture()
+  const scheduler = makeScheduler()
+  let calls = 0
+  const controller = createPermissionCatalogRepairController({
+    sessions,
+    ctx,
+    remote: {
+      async catalog() {
+        calls += 1
+        return { ok: true, value: { options: [{ value: 'workspace-write', name: 'workspace-write' }], defaultPreset: 'workspace-write' } }
+      },
+    },
+    setTimer: scheduler.setTimeout,
+    clearTimer: scheduler.clearTimeout,
+  })
+  assert.equal(controller.needsRepair(), true)
+  controller.check()
+  await scheduler.advance(0)
+  assert.equal(calls, 1)
+  assert.equal(controller.needsRepair(), false)
+  assert.deepEqual(store.value, { options: [{ value: 'workspace-write', name: 'workspace-write' }], defaultPreset: 'workspace-write' })
+  controller.dispose()
+})
+
+test('a failed catalog read is retried boundedly and left alone once the store fills', async () => {
+  const { ctx, sessions, store } = catalogFixture()
+  const scheduler = makeScheduler()
+  let calls = 0
+  const controller = createPermissionCatalogRepairController({
+    sessions,
+    ctx,
+    remote: {
+      async catalog() {
+        calls += 1
+        if (calls < 2) return { ok: false, error: { code: 'gateway/internal' } }
+        return { ok: true, value: { options: [], defaultPreset: 'workspace-write' } }
+      },
+    },
+    retryDelaysMs: [10],
+    logger: { warn() {} },
+    setTimer: scheduler.setTimeout,
+    clearTimer: scheduler.clearTimeout,
+  })
+  controller.check()
+  await scheduler.advance(0)
+  assert.equal(calls, 1)
+  assert.equal(scheduler.pending, 1)
+  await scheduler.advance(10)
+  assert.equal(calls, 2)
+  assert.equal(controller.needsRepair(), false)
+  assert.deepEqual(store.value, { options: [], defaultPreset: 'workspace-write' })
+  controller.dispose()
 })
 
 test('refreshNow joins an in-flight refresh instead of issuing duplicates', async () => {
