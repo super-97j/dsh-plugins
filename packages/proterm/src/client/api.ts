@@ -44,6 +44,7 @@ export interface ProtermResult {
   metrics: ProtermMetric[]
   alternatives: ProtermAlternative[]
   question: string
+  scene?: string
 }
 
 export interface TranslateState {

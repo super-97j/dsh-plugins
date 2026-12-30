@@ -1,6 +1,7 @@
 import { ProtermLauncher } from './launcher.js'
 import { ProtermPanel } from './panel.js'
 import { ProtermSelectionAction } from './selection.js'
+import { ProtermFloatingSelection } from './floating-selection.js'
 import './proterm.css'
 
 declare const PROTERM_CSS: string
@@ -21,7 +22,12 @@ export function apply(ctx: any) {
     id: 'proterm-panel',
     order: 60,
   }, function ProtermOverlay() {
-    return <ProtermPanel />
+    return (
+      <>
+        <ProtermFloatingSelection />
+        <ProtermPanel />
+      </>
+    )
   }))
 
   ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
@@ -29,7 +35,7 @@ export function apply(ctx: any) {
     id: 'proterm-launcher',
     order: 30,
   }, function ProtermLauncherEntry(props: any) {
-    return <ProtermLauncher sessionId={props.sessionId} />
+    return <ProtermLauncher sessionId={props.sessionId} useInput={props.useInput} />
   }))
 
   ctx.slots.inject('conversation.chat.selection-actions', () => ctx.slots.register({
@@ -37,6 +43,6 @@ export function apply(ctx: any) {
     id: 'proterm-selection',
     order: 30,
   }, function ProtermSelectionEntry(props: any) {
-    return <ProtermSelectionAction {...props} />
+    return <ProtermSelectionAction {...props} sessionId={props.sessionId} />
   }))
 }

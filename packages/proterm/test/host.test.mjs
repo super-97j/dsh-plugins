@@ -217,6 +217,40 @@ test('fallback uses the current conversation, submits through the tool, and canc
   )
 })
 
+test('auto scene mode asks the model to confirm the scene and returns it in the result', async () => {
+  const { ctx, routes, tools, agents } = harness()
+  apply(ctx)
+  const route = routes.get('/proterm/api')
+  const agent = personalAgent()
+  agents.set('session-1', agent)
+
+  const started = await call(route, {
+    action: 'translate.start',
+    input: { sessionId: 'session-1', text: '接口老超时，优化一下', scene: '技术研发', autoScene: true, useContext: false },
+  })
+  assert.equal(started.status, 200)
+  const prompt = agent.followups[0].content[0].text
+  assert.match(prompt, /初步预判的场景/)
+  assert.match(prompt, /最终采用的行业\/场景名/)
+  assert.match(prompt, /scene/)
+
+  const submit = tools.get('proterm_submit')
+  await submit.execute({
+    request_id: started.json.id,
+    result: { scene: '服务端性能优化', professional: '排查接口超时根因并建立超时预算。' },
+  }, { agent })
+  const ready = await call(route, { action: 'translate.get', input: { id: started.json.id } })
+  assert.equal(ready.json.status, 'ready')
+  assert.equal(ready.json.result.scene, '服务端性能优化')
+
+  const manual = await call(route, {
+    action: 'translate.start',
+    input: { sessionId: 'session-1', text: '把质量提高', scene: '游戏开发', useContext: false },
+  })
+  assert.ok(!agent.followups.at(-1).content[0].text.includes('初步预判的场景'))
+  assert.equal(manual.status, 200)
+})
+
 test('an isolated subagent uses the session model and returns structured JSON', async () => {
   const { ctx, routes, agents } = harness()
   const calls = []

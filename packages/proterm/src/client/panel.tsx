@@ -12,6 +12,7 @@ import {
   BookOpen,
   BookPlus,
   Check,
+  ClipboardPaste,
   Copy,
   Lightbulb,
   LoaderCircle,
@@ -30,13 +31,15 @@ import {
   type ProtermTerm,
   type TranslateState,
 } from './api.js'
-import { panelStore } from './store.js'
+import { panelStore, readComposerDraft } from './store.js'
+import { AUTO_SCENE, detectScene } from './scene.js'
 import './proterm.css'
 
 const DEFAULT_SCENES = ['游戏开发', '产品需求', '技术研发', '通用职场']
 const CUSTOM_SCENE = '自定义'
 const FALLBACK_SCENE = '通用职场'
-const SETTINGS_KEY = 'proterm:settings:v1'
+const SETTINGS_KEY = 'proterm:settings:v2'
+const LEGACY_SETTINGS_KEY = 'proterm:settings:v1'
 const MAX_TEXT = 2000
 
 type Phase = 'idle' | 'loading' | 'done' | 'error'
@@ -49,17 +52,20 @@ interface SavedSettings {
 
 function readSettings(): SavedSettings {
   try {
-    const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null')
-    const rawScene = typeof raw?.scene === 'string' ? raw.scene : ''
+    const storedV2 = localStorage.getItem(SETTINGS_KEY)
+    const raw = JSON.parse(storedV2 ?? localStorage.getItem(LEGACY_SETTINGS_KEY) ?? 'null')
+    const rawScene = storedV2 && typeof raw?.scene === 'string' ? raw.scene : ''
     const known = DEFAULT_SCENES.includes(rawScene)
     const custom = typeof raw?.customScene === 'string' ? raw.customScene : ''
     return {
-      scene: known || rawScene === CUSTOM_SCENE ? rawScene : rawScene ? CUSTOM_SCENE : '游戏开发',
-      customScene: rawScene && !known && rawScene !== CUSTOM_SCENE ? rawScene : custom,
+      scene: known || rawScene === CUSTOM_SCENE || rawScene === AUTO_SCENE
+        ? rawScene
+        : rawScene ? CUSTOM_SCENE : AUTO_SCENE,
+      customScene: rawScene && !known && rawScene !== CUSTOM_SCENE && rawScene !== AUTO_SCENE ? rawScene : custom,
       includeContext: raw?.includeContext !== false,
     }
   } catch {
-    return { scene: '游戏开发', customScene: '', includeContext: true }
+    return { scene: AUTO_SCENE, customScene: '', includeContext: true }
   }
 }
 
@@ -122,6 +128,7 @@ export function ProtermPanel() {
   const [glossaryOk, setGlossaryOk] = useState(false)
   const [savingTerm, setSavingTerm] = useState<string>()
   const [toast, setToast] = useState('')
+  const [composerDraft, setComposerDraft] = useState('')
 
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const customRef = useRef<HTMLInputElement>(null)
@@ -152,7 +159,14 @@ export function ProtermPanel() {
     return names
   }, [glossaryCategories])
 
-  const effectiveScene = scene === CUSTOM_SCENE ? (customScene.trim() || FALLBACK_SCENE) : scene
+  const detectedScene = useMemo(
+    () => detectScene(text, context, sceneOptions, glossaryTerms, FALLBACK_SCENE),
+    [text, context, sceneOptions, glossaryTerms],
+  )
+  const isAutoScene = scene === AUTO_SCENE
+  const effectiveScene = isAutoScene
+    ? detectedScene
+    : scene === CUSTOM_SCENE ? (customScene.trim() || FALLBACK_SCENE) : scene
 
   // Refresh the optional private glossary whenever the panel opens.
   useEffect(() => {
@@ -194,15 +208,28 @@ export function ProtermPanel() {
     }
   }, [panel.open])
 
-  // A selection action may prefill the panel and start immediately.
+  // Track the live composer draft while open so it can be pulled in on demand.
+  useEffect(() => {
+    if (!panel.open) return
+    const refresh = () => setComposerDraft(readComposerDraft().trim())
+    refresh()
+    const timer = window.setInterval(refresh, 500)
+    return () => window.clearInterval(timer)
+  }, [panel.open])
+
+  // A launcher or selection action may prefill the panel (and optionally start immediately).
   useEffect(() => {
     if (!panel.open || panel.nonce === lastNonce.current) return
     lastNonce.current = panel.nonce
     if (panel.seedText === undefined) return
     setText(panel.seedText)
+    if (phase === 'error') { setPhase('idle'); setError('') }
     if (panel.autoStart) {
-      const selectedScene = scene === CUSTOM_SCENE ? (customScene.trim() || FALLBACK_SCENE) : scene
-      void runTranslate({ text: panel.seedText, scene: selectedScene })
+      const source = panel.seedText
+      const autoDetected = scene === AUTO_SCENE
+        ? detectScene(source, context, sceneOptions, glossaryTerms, FALLBACK_SCENE)
+        : (scene === CUSTOM_SCENE ? (customScene.trim() || FALLBACK_SCENE) : scene)
+      void runTranslate({ text: source, scene: autoDetected, autoScene: scene === AUTO_SCENE })
     }
   }, [panel.open, panel.nonce])
 
@@ -252,9 +279,10 @@ export function ProtermPanel() {
     }
   }, [requestId, phase])
 
-  async function runTranslate(overrides: { text?: string; scene?: string } = {}) {
+  async function runTranslate(overrides: { text?: string; scene?: string; autoScene?: boolean } = {}) {
     const sourceText = (overrides.text ?? text).trim()
-    const targetScene = overrides.scene ?? effectiveScene
+    const autoScene = overrides.autoScene ?? isAutoScene
+    const targetScene = overrides.scene ?? (autoScene ? detectScene(sourceText, context, sceneOptions, glossaryTerms, FALLBACK_SCENE) : effectiveScene)
     if (sourceText.length < 2) {
       setError('先写一句想翻译的话（至少 2 个字）')
       setPhase('error')
@@ -298,6 +326,7 @@ export function ProtermPanel() {
         sessionId: panel.sessionId,
         text: sourceText,
         scene: targetScene,
+        autoScene,
         context: context.trim(),
         useContext: includeContext,
         terms: known.map(entry => ({
@@ -421,7 +450,24 @@ export function ProtermPanel() {
 
         <div className="proterm-body">
           <div className="proterm-input-card">
-            <label className="proterm-label" htmlFor="proterm-text">你想怎么说？</label>
+            <div className="proterm-label-row">
+              <label className="proterm-label" htmlFor="proterm-text">你想怎么说？</label>
+              {composerDraft && composerDraft !== text.trim() && (
+                <button
+                  type="button"
+                  className="proterm-fill-draft"
+                  title="把底部输入框里的当前内容填进来"
+                  onClick={() => {
+                    setText(composerDraft.slice(0, MAX_TEXT))
+                    if (phase === 'error') { setPhase('idle'); setError('') }
+                    textareaRef.current?.focus({ preventScroll: true })
+                  }}
+                >
+                  <ClipboardPaste size={12} aria-hidden />
+                  填入输入框
+                </button>
+              )}
+            </div>
             <textarea
               id="proterm-text"
               ref={textareaRef}
@@ -449,26 +495,43 @@ export function ProtermPanel() {
 
             <div className="proterm-field">
               <span className="proterm-field-label">场景</span>
-              <div className="proterm-chips" role="group" aria-label="选择场景">
-                {sceneOptions.map(name => (
+              <div className="proterm-field-main">
+                <div className="proterm-chips" role="group" aria-label="选择场景">
                   <button
-                    key={name}
                     type="button"
-                    className={'proterm-chip' + (scene === name ? ' is-active' : '')}
-                    aria-pressed={scene === name}
-                    onClick={() => selectScene(name)}
+                    className={'proterm-chip' + (isAutoScene ? ' is-active' : '')}
+                    aria-pressed={isAutoScene}
+                    onClick={() => selectScene(AUTO_SCENE)}
                   >
-                    {name}
+                    自动
                   </button>
-                ))}
-                <button
-                  type="button"
-                  className={'proterm-chip' + (scene === CUSTOM_SCENE ? ' is-active' : '')}
-                  aria-pressed={scene === CUSTOM_SCENE}
-                  onClick={() => selectScene(CUSTOM_SCENE)}
-                >
-                  自定义
-                </button>
+                  {sceneOptions.map(name => (
+                    <button
+                      key={name}
+                      type="button"
+                      className={'proterm-chip' + (scene === name ? ' is-active' : isAutoScene && detectedScene === name && text.trim() ? ' is-suggested' : '')}
+                      aria-pressed={scene === name}
+                      onClick={() => selectScene(name)}
+                    >
+                      {name}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className={'proterm-chip' + (scene === CUSTOM_SCENE ? ' is-active' : '')}
+                    aria-pressed={scene === CUSTOM_SCENE}
+                    onClick={() => selectScene(CUSTOM_SCENE)}
+                  >
+                    自定义
+                  </button>
+                </div>
+                {isAutoScene && (
+                  <span className="proterm-auto-hint">
+                    {text.trim()
+                      ? `本地预判「${detectedScene}」，翻译时会结合上下文由模型最终校准`
+                      : '输入原话后自动判断场景，也可以点上方场景手动指定'}
+                  </span>
+                )}
               </div>
             </div>
             {scene === CUSTOM_SCENE && (
@@ -540,7 +603,7 @@ export function ProtermPanel() {
             <div className="proterm-result" aria-live="polite">
               <section className="proterm-main-card" aria-label="专业版">
                 <div className="proterm-card-head">
-                  <span className="proterm-eyebrow"><Sparkles size={13} aria-hidden /> 专业版 · {resultMeta?.scene ?? effectiveScene}</span>
+                  <span className="proterm-eyebrow"><Sparkles size={13} aria-hidden /> 专业版 · {result.scene || resultMeta?.scene || effectiveScene}</span>
                   <div className="proterm-card-actions">
                     <button type="button" className="proterm-icon-text-btn" onClick={() => void copyText(result.professional, '已复制专业版')}>
                       <Copy size={13} aria-hidden /> 复制

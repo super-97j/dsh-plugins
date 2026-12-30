@@ -103,6 +103,69 @@
   outline-offset: 2px;
 }
 
+.proterm-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.proterm-fill-draft {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 2px 8px;
+  border: .5px solid var(--dsw-alias-border-l2, rgba(0,0,0,.12));
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dsw-alias-brand-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+.proterm-fill-draft:hover {
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent);
+}
+
+.proterm-float-bar {
+  position: fixed;
+  z-index: 998;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--dsw-alias-button-floating-fill, var(--dsw-alias-bg-layer-1, #fff));
+  box-shadow: var(--dsw-elevation-panel, 0 0 0 .5px rgba(0,0,0,.12), 0 6px 24px rgba(0,0,0,.14));
+}
+.proterm-float-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  margin: 0;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dsw-alias-brand-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.proterm-float-btn:hover {
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent);
+}
+.proterm-float-btn:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary));
+  outline-offset: 2px;
+}
+
 .proterm-head {
   display: flex;
   align-items: center;
@@ -216,7 +279,15 @@
   font-weight: 600;
   color: var(--pt-muted);
 }
+.proterm-field-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.proterm-auto-hint { font-size: 11.5px; line-height: 16px; color: var(--pt-muted); }
 .proterm-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.proterm-chip.is-suggested {
+  border-color: var(--pt-accent);
+  border-style: dashed;
+  color: var(--pt-ink);
+  background: var(--pt-tint);
+}
 .proterm-chip {
   appearance: none;
   display: inline-flex;

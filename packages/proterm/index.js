@@ -316,6 +316,7 @@ export function apply(ctx, config = {}) {
             if (rawText.length < 2) throw new ProtermError('写一句想翻译的话（至少 2 个字）', 400)
             if (rawText.length > MAX_TEXT) throw new ProtermError('一次最多翻 2,000 字', 400)
             const scene = cleanText(input.scene, 40) || '通用职场'
+            const autoScene = input.autoScene === true
             const context = cleanText(input.context, MAX_CONTEXT)
             const history = input.useContext === false ? [] : extractHistory(agent)
             const terms = normalizeKnownTerms(input.terms)
@@ -336,6 +337,7 @@ export function apply(ctx, config = {}) {
             const mode = await startTranslation(agent, record, {
               text: rawText,
               scene,
+              autoScene,
               context,
               terms,
               history,
@@ -379,6 +381,7 @@ export function apply(ctx, config = {}) {
           type: 'object',
           description: '翻译结果对象：professional、diagnosis、terms、metrics、alternatives、question',
           properties: {
+            scene: { type: 'string', description: '最终采用的行业/场景名称（自动识别场景时填写）' },
             professional: { type: 'string', description: '最推荐的专业表达，1-3 句' },
             diagnosis: { type: 'string', description: '原话模糊在哪，一句话' },
             terms: {
