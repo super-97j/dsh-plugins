@@ -17,6 +17,11 @@ window.__ModuleLoader__.load({
     const SLOT = 'conversation.chat.turnTail'
     const LIVE_SLOT = 'conversation.composer.dock'
     const LIVE_REFRESH_MS = 500
+    // While a request is waiting for its first token the readout is a
+    // stopwatch: it has to follow the wall clock closely enough that the last
+    // value shown before the token arrives is the real TTFT, not a reading up
+    // to half a second old.
+    const WAITING_REFRESH_MS = 50
 
     const zh = {
       label: '本轮均速',
@@ -265,6 +270,17 @@ window.__ModuleLoader__.load({
       return counts.chars === 0 ? null : counts
     }
 
+    /** Whether a running step has visible text or reasoning content yet. */
+    function hasVisibleTextBlocks(blocks) {
+      if (!Array.isArray(blocks)) return false
+      for (const block of blocks) {
+        if (block === null || typeof block !== 'object') continue
+        if ((block.kind === 'text' || block.kind === 'reasoning')
+          && typeof block.text === 'string' && block.text.trim() !== '') return true
+      }
+      return false
+    }
+
     /**
      * Count characters a streaming argument view has exposed so far.
      * `PartialArguments` reads top-level fields lazily: string fields yield
@@ -343,7 +359,7 @@ window.__ModuleLoader__.load({
       })
 
       const steps = new Map()
-      const addSource = (turn, step, time, counts, reportedTokens, stepStart, visibleTime) => {
+      const addSource = (turn, step, time, counts, reportedTokens, stepStart, visibleTime, tokenTime) => {
         const key = String(turn) + ':' + String(step)
         let entry = steps.get(key)
         if (entry === undefined) {
@@ -353,6 +369,7 @@ window.__ModuleLoader__.load({
             startTime: null,
             stepStartTime: null,
             firstVisibleTime: null,
+            firstTokenTime: null,
             chars: 0,
             ascii: 0,
             wide: 0,
@@ -370,6 +387,11 @@ window.__ModuleLoader__.load({
           entry.firstVisibleTime = entry.firstVisibleTime === null
             ? visibleTime
             : Math.min(entry.firstVisibleTime, visibleTime)
+        }
+        if (typeof tokenTime === 'number' && Number.isFinite(tokenTime) && tokenTime > 0) {
+          entry.firstTokenTime = entry.firstTokenTime === null
+            ? tokenTime
+            : Math.min(entry.firstTokenTime, tokenTime)
         }
         if (counts !== null) {
           entry.chars += counts.chars
@@ -391,15 +413,19 @@ window.__ModuleLoader__.load({
           // With visible text or reasoning, data.time is the first visible
           // chunk's time (the running step's first token). A step whose only
           // content is tool-call arguments has no visible time: it still feeds
-          // the token estimate but does not claim a first-token time.
+          // the token estimate, but its first token comes from the preparing
+          // tool-call node below — before any visible text exists data.time is
+          // only the step/start fallback and must not be read as a token time.
+          const visibleTime = counts === null ? null : data.time
           addSource(
             data.turn,
             data.step,
-            data.time,
+            visibleTime,
             counts,
             reported,
             stepStartTimeOf(node),
-            counts === null ? null : data.time,
+            visibleTime,
+            visibleTime,
           )
           return
         }
@@ -411,7 +437,9 @@ window.__ModuleLoader__.load({
         const counts = countArgumentChars(root.args) ?? { chars: 0, ascii: 0, wide: 0 }
         addTextCounts(counts, typeof root.name === 'string' ? root.name : '')
         if (counts.chars === 0) return
-        addSource(root.turn, root.step, root.time, counts, null, stepStartTimeOf(node), null)
+        // root.time is the timestamp of the first tool-call delta that opened
+        // this call — the same first token the Host's TTFT is measured from.
+        addSource(root.turn, root.step, root.time, counts, null, stepStartTimeOf(node), null, root.time)
       })
 
       let best = null
@@ -530,8 +558,21 @@ window.__ModuleLoader__.load({
         chars = streaming.chars
         // The streaming step's decode window: from its earliest output to now.
         elapsedMs = Math.max(0, now - streaming.startTime)
-        if (streaming.firstVisibleTime !== null && streaming.stepStartTime !== null) {
-          stepTtftMs = Math.max(0, streaming.firstVisibleTime - streaming.stepStartTime)
+        // The same first-token instant the Host settles on: the earliest token
+        // delta (visible text/reasoning, or a tool-call name/argument), timed
+        // from this step's step/start. A failed attempt's first token survives
+        // an in-step retry in the Host's tally, so its recorded instant wins
+        // whenever the open step already carries one.
+        const open = view !== null && view !== undefined ? view.openStep : undefined
+        const hostFirst = open !== null && open !== undefined && typeof open === 'object'
+          && open.turn === streaming.turn && open.step === streaming.step
+          && validMs(open.firstTokenTime) ? open.firstTokenTime : null
+        const stepStart = streaming.stepStartTime !== null
+          ? streaming.stepStartTime
+          : (hostFirst !== null && open !== null && open !== undefined && validMs(open.startTime) ? open.startTime : null)
+        const firstToken = hostFirst !== null ? hostFirst : streaming.firstTokenTime
+        if (firstToken !== null && stepStart !== null) {
+          stepTtftMs = Math.max(0, firstToken - stepStart)
         }
       }
       let ttftSumMs = 0
@@ -648,6 +689,10 @@ window.__ModuleLoader__.load({
         || open.startTime <= 0) return null
       const streaming = readStreamingStep(snapshot)
       if (streaming !== null && streaming.turn === open.turn && streaming.step === open.step) return null
+      // A failed attempt may already have recorded the first token (the Host
+      // keeps it across an in-step retry). The stopwatch only covers the time
+      // before that instant, so it stays hidden once the Host knows it.
+      if (validMs(open.firstTokenTime)) return null
       const current = typeof now === 'number' && Number.isFinite(now) ? now : open.startTime
       return {
         turn: open.turn,
@@ -686,13 +731,33 @@ window.__ModuleLoader__.load({
         return typeof cached === 'number' && Number.isFinite(cached) && cached >= 0 ? cached : null
       }
       const location = node.location
-      if (location === null || location === undefined || location.kind !== 'step') return null
-      const start = location.step !== null && typeof location.step === 'object'
+      const start = location !== null && location !== undefined && location.kind === 'step'
+        && location.step !== null && typeof location.step === 'object'
         && location.step.start !== null && typeof location.step.start === 'object'
         ? location.step.start.time
         : undefined
-      const firstVisible = data.time
+      const open = view !== null && view !== undefined ? view.openStep : undefined
+      // A failed attempt's first token survives an in-step retry in the Host's
+      // tally; the chat snapshot restarts its own clock at the retry, so read
+      // the Host's recorded instant whenever it has one.
+      if (open !== null && open !== undefined && typeof open === 'object'
+        && open.turn === turn && open.step === step && validMs(open.firstTokenTime)) {
+        const from = typeof start === 'number' && Number.isFinite(start) && start > 0
+          ? start
+          : (validMs(open.startTime) ? open.startTime : null)
+        if (from === null) return null
+        const running = Math.max(0, open.firstTokenTime - from)
+        if (observed !== null && observed !== undefined && typeof observed.set === 'function') {
+          observed.set(cacheKey, running)
+        }
+        return running
+      }
       if (typeof start !== 'number' || !Number.isFinite(start) || start <= 0) return null
+      // `data.time` is the first visible token only once the step has visible
+      // text or reasoning; before that it is the step/start fallback. A step
+      // that starts with tool-call arguments has no visible token at all.
+      if (!hasVisibleTextBlocks(data.blocks)) return null
+      const firstVisible = data.time
       if (typeof firstVisible !== 'number' || !Number.isFinite(firstVisible) || firstVisible < start) return null
       const running = firstVisible - start
       if (observed !== null && observed !== undefined && typeof observed.set === 'function') {
@@ -1024,9 +1089,9 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         if (!running) return undefined
         setNow(Date.now())
-        const timer = window.setInterval(() => setNow(Date.now()), LIVE_REFRESH_MS)
+        const timer = window.setInterval(() => setNow(Date.now()), waitingKey === '' ? LIVE_REFRESH_MS : WAITING_REFRESH_MS)
         return () => window.clearInterval(timer)
-      }, [running])
+      }, [running, waitingKey === ''])
 
       React.useEffect(() => {
         const doc = typeof document === 'undefined' ? null : document
@@ -1439,6 +1504,8 @@ window.__ModuleLoader__.load({
       formatCount,
       formatSeconds,
       formatTtft,
+      LIVE_REFRESH_MS,
+      WAITING_REFRESH_MS,
       readLiveReading,
       readWaitingTtft,
       openStepFromSnapshot,

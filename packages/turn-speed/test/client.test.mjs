@@ -821,6 +821,62 @@ test('ttftOfAssistantNode reads the settled per-step map and the running step la
   assert.equal(plugin.ttftOfAssistantNode({ kind: 'user', data: {} }, view), null)
 })
 
+test('the waiting TTFT readout keeps the wall clock precision and refreshes finely', () => {
+  const noTokens = snapshotFromNodes([{ kind: 'user', data: {} }])
+  // The value is not quantised to whole ticks: whatever moment it is read at
+  // formats to the real elapsed time.
+  assert.equal(plugin.formatTtft(plugin.readWaitingTtft(noTokens, waitingView, 12437).elapsedMs), '0.44s')
+  assert.equal(plugin.formatTtft(plugin.readWaitingTtft(noTokens, waitingView, 13990).elapsedMs), '1.99s')
+  // The stopwatch ticks far more often than the half-second speed chip, so the
+  // last value shown before the first token arrives is the real TTFT.
+  assert.ok(plugin.WAITING_REFRESH_MS <= 50)
+  assert.ok(plugin.WAITING_REFRESH_MS < plugin.LIVE_REFRESH_MS)
+})
+
+test('a tool-call-only running step takes its first token time from the tool-call node', () => {
+  const tool = preparingTool({ name: 'search', fields: { q: 'hello' }, time: 9000 })
+  tool.location = openTurnLocation(2, 8000, 8000)
+  const live = plugin.readLiveReading(snapshotFromNodes([tool]), openView, 12000)
+  assert.equal(live.streaming, true)
+  // (settled 800 ms + this step's 9000 - 8000) / 2 steps
+  assert.equal(live.ttftSteps, 2)
+  assert.equal(live.ttftMs, 900)
+  assert.equal(live.ttftFirstMs, 800)
+
+  // Before the first token exists, a running assistant node has no visible
+  // text; its time is the step/start fallback and must not read as TTFT 0.
+  const noVisible = runningAssistant({
+    time: 8000,
+    stepStartTime: 8000,
+    blocks: [{ kind: 'tool-call', name: 'search', argsRaw: '' }],
+  })
+  assert.equal(plugin.ttftOfAssistantNode(noVisible, openView), null)
+})
+
+test('a retried step keeps the first token time the Host recorded', () => {
+  // A failed attempt produced a token at 8400 ms; the retry restarted the
+  // snapshot at 10000 ms, while the Host's TTFT still counts from 8000 ms to
+  // the first token of the step (8400 ms).
+  const retryView = {
+    turns: openView.turns,
+    openStep: { turn: 2, step: 3, startTime: 8000, firstTokenTime: 8400 },
+  }
+  const afterRetry = runningAssistant({
+    time: 10000,
+    stepStartTime: 8000,
+    blocks: [{ kind: 'reasoning', text: '重新开始' }],
+  })
+  assert.equal(plugin.ttftOfAssistantNode(afterRetry, retryView), 400)
+  const live = plugin.readLiveReading(snapshotFromNodes([afterRetry]), retryView, 12000)
+  assert.equal(live.ttftSteps, 2)
+  assert.equal(live.ttftMs, 600)
+  assert.equal(live.ttftFirstMs, 800)
+  // The stopwatch must not restart while the retry waits for its next token:
+  // the Host already knows this step's first token.
+  const waiting = snapshotFromNodes([{ kind: 'user', data: {} }])
+  assert.equal(plugin.readWaitingTtft(waiting, retryView, 12000), null)
+})
+
 test('timingsOfAssistantNode reads settled think/output durations and live phase spans', () => {
   const settled = {
     kind: 'assistant-step',
